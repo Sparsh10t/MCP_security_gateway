@@ -9,12 +9,9 @@
  */
 
 import type { AuditFinding } from "../audit/types.js";
-import {
-  analyzePromptInjectionWithGemini,
-  type AnalyzeOptions,
-} from "../filters/geminiAnalyzer.js";
-import { detectPromptInjection } from "../filters/injection.js";
+import type { AnalyzeOptions } from "../filters/geminiAnalyzer.js";
 import { detectSecrets } from "../filters/secrets.js";
+import { runRequestSecurityPipeline } from "../security/pipeline/requestSecurityPipeline.js";
 
 export interface RequestInspectionResult {
   passed: boolean;
@@ -88,95 +85,38 @@ export function inspectToolArguments(
   return { passed: true, findings: [] };
 }
 
-// Full check — regex first, then Gemini LLM for injection detection.
+// Full check — delegates to the multi-layer RequestSecurityPipeline with conditional Gemini analysis.
 export async function inspectToolArgumentsWithGemini(
   toolName: string,
   args?: Record<string, unknown>,
   geminiOptions?: Omit<AnalyzeOptions, "toolName">
 ): Promise<RequestInspectionResult> {
-  // Fast path: check secrets first (no API call needed)
-  const secretCheck = inspectToolArguments(args);
-  if (!secretCheck.passed) return secretCheck;
-
-  if (!args) return { passed: true, findings: [] };
-
-  const strings: Array<{ arg: string; text: string }> = [];
-  for (const [key, value] of Object.entries(args)) {
-    collectStrings(value, key, strings);
-  }
-
-  const combinedText = strings.map((s) => `${s.arg}: ${s.text}`).join("\n");
-  if (combinedText.trim().length < 12) return { passed: true, findings: [] };
-
-  const findings: AuditFinding[] = [];
-
-  // Layer 1: regex injection scan
-  const regexScan = detectPromptInjection(combinedText);
-  for (const m of regexScan.matches) {
-    findings.push({
-      detector: "injection.v1",
-      category: "prompt_injection",
-      severity: "high",
-      action: "deny",
-      detail: `${m.pattern}:${m.score}`,
-    });
-  }
-
-  // Layer 2: Gemini LLM analysis
-  const geminiOutcome = await analyzePromptInjectionWithGemini(combinedText, {
-    toolName: `${toolName}:args`,
-    ...geminiOptions,
+  const res = await runRequestSecurityPipeline({
+    identity: {
+      userId: "inspector",
+      roles: [],
+      scopes: [],
+      tenant: "default",
+      clientId: "inspector",
+      expiresAt: Math.floor(Date.now() / 1000) + 60,
+    },
+    toolName,
+    ...(args !== undefined ? { args } : {}),
+    useGemini: true,
+    ...(geminiOptions ? { geminiOptions } : {}),
   });
 
-  if (geminiOutcome.status === "completed" && geminiOutcome.analysis) {
-    const a = geminiOutcome.analysis;
-    findings.push({
-      detector: "gemini",
-      analyzer: "gemini",
-      category: "prompt_injection",
-      severity: a.riskLevel,
-      action: a.isInjection ? "deny" : "allow",
-      detail: `${a.riskLevel}:${a.confidence.toFixed(2)}`,
-      analysisStatus: geminiOutcome.status,
-      injectionDetected: a.isInjection,
-      riskLevel: a.riskLevel,
-      confidence: a.confidence,
-      reason: a.reason,
-      evidence: a.evidence,
-      recommendedAction: a.recommendedAction,
-    });
-
-    if (a.isInjection) {
-      return {
-        passed: false,
-        reasonCode: "PROMPT_INJECTION_IN_ARGUMENTS",
-        reason: `Prompt injection detected in tool arguments by Gemini: ${a.reason}`,
-        findings,
-      };
-    }
-  } else {
-    // Gemini unavailable — log it and fall back to regex result
-    findings.push({
-      detector: "gemini",
-      analyzer: "gemini",
-      category: "prompt_injection",
-      severity: "medium",
-      action: "fallback_deterministic",
-      detail: geminiOutcome.status,
-      analysisStatus: geminiOutcome.status,
-      injectionDetected: null,
-      ...(geminiOutcome.errorMessage !== undefined ? { reason: geminiOutcome.errorMessage } : {}),
-    });
-  }
-
-  if (regexScan.detected) {
+  if (!res.allowed) {
     return {
       passed: false,
-      reasonCode: "PROMPT_INJECTION_IN_ARGUMENTS",
-      reason: `Prompt injection detected in tool arguments (${regexScan.matches.map((m) => m.pattern).join(", ")})`,
-      findings,
+      reasonCode:
+        res.reasonCode === "SECRET_IN_ARGUMENTS"
+          ? "SECRET_IN_ARGUMENTS"
+          : "PROMPT_INJECTION_IN_ARGUMENTS",
+      reason: res.reason,
+      findings: res.findings,
     };
   }
 
-  return { passed: true, findings };
+  return { passed: true, findings: res.findings };
 }

@@ -61,13 +61,15 @@ npm run agent:simulate   # Live traffic + attack simulation against running gate
 npm run attack-test      # Built-in 8-category security scoring harness (0-100)
 ```
 
-### 4. Start the Dashboard
+### 4. Start the Dashboard (or open the Live Dashboard)
+- **Live (Vercel):** https://mcp-security-gateway.vercel.app/
+- **Local dev:**
 ```powershell
 cd dashboard
 npm install
 npm run dev
 ```
-Mint a dev JWT to sign in to the dashboard (`http://localhost:5173`):
+Mint a dev JWT to sign in to the dashboard (https://mcp-security-gateway.vercel.app/ or `http://localhost:5173`):
 ```powershell
 cd backend
 npm run auth:token -- --user aarav --role admin-agent

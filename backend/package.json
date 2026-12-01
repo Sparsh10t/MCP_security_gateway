@@ -6,6 +6,8 @@
   "scripts": {
     "test": "tsx --test tests/*.test.ts",
     "typecheck": "tsc --noEmit",
+    "build": "tsc",
+    "start": "node dist/server.js",
     "dev": "tsx watch src/server.ts",
     "auth:token": "tsx src/auth/devToken.ts",
     "audit:verify": "tsx src/audit/verifyCli.ts",

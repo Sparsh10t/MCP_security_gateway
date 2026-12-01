@@ -2,6 +2,7 @@ import { Router } from "express";
 import type { AuditLogger } from "../audit/logger.js";
 import type { AuditQueryFilter } from "../audit/types.js";
 import { requireJwtAuth } from "../middleware/authMiddleware.js";
+import { sharedGeminiCache } from "../security/gemini/geminiCache.js";
 
 function parseFilter(query: Record<string, unknown>): AuditQueryFilter {
   const userId = typeof query["userId"] === "string" ? query["userId"] : undefined;
@@ -106,6 +107,10 @@ export function createAuditRouter(auditLogger: AuditLogger): Router {
     } catch (err) {
       next(err);
     }
+  });
+
+  router.get("/api/security/metrics", requireJwtAuth, (_req, res) => {
+    res.json(sharedGeminiCache.getMetrics());
   });
 
   return router;
