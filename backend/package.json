@@ -10,8 +10,11 @@
     "auth:token": "tsx src/auth/devToken.ts",
     "audit:verify": "tsx src/audit/verifyCli.ts",
     "agent:simulate": "tsx src/demo/agentTrafficSim.ts",
+    "attack-test": "tsx src/harness/attackHarnessCli.ts",
     "mcp:demo": "tsx src/mcp/demoServer.ts",
     "mcp:jira": "tsx src/mcp/jiraDemoServer.ts",
+    "mcp:github": "tsx src/mcp/githubDemoServer.ts",
+    "mcp:fs": "tsx src/mcp/fsDemoServer.ts",
     "mcp:test-gateway": "tsx src/mcp/testGatewayClient.ts"
   },
   "keywords": [],

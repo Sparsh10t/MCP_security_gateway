@@ -5,18 +5,36 @@ A zero-trust reverse-proxy security gateway for Model Context Protocol (MCP) too
 ## Implemented Capabilities
 - **Streamable HTTP MCP Proxy (`/mcp`)**: Connects to multiple upstream MCP servers (`stdio` or `http`), namespaces tools (`<server>.<tool>`), and proxies `tools/list` and `tools/call`.
 - **JWT Authentication**: Validates Bearer JWTs (`exp`, `iss`, `aud`, `sub`) and maps user identity & roles.
-- **Deny-by-Default RBAC Policy Engine (`backend/policies/policy.yaml`)**: Role inheritance, least-privilege `tools/list` filtering, `require_approval` checks, and argument constraints (`in`, `not_in`, `equals`, `matches`, `min`, `max`, `min_length`, `max_length`).
-- **Dual-Layer Request & Response Protection**:
-  - **Request Inspector (`inspectToolArgumentsWithGemini`)**: Scans tool arguments for embedded secrets and prompt injection before forwarding upstream.
-  - **Response Filters (`applyResponseFiltersWithGemini`)**:
-    - Regex PII masking (email, phone, SSN, Aadhaar, credit cards)
-    - Regex secret redaction/blocking (AWS keys, GitHub tokens, `sk-` keys, PEM private keys, Bearer tokens)
-    - Prompt-injection detection combining deterministic regex heuristics with **Google Gemini structured JSON analysis** (`Zod`-validated, with automatic regex fallback if unavailable).
-- **In-Memory Rate Limiting**: Per-identity and per-tool token bucket limits (configurable per rule in `policy.yaml`).
-- **Tamper-Evident Audit Logging**: SHA-256 hash-chained audit events (`PostgresAuditStore` with `FileAuditStore` fallback), search/export API (`/api/audit`, `/api/audit/verify`, `/api/audit/export`), and CLI verifier (`npm run audit:verify`).
-- **Security Console (`dashboard/`)**: Clean light-mode React dashboard with Audit Log (inline expandable event details + AI Analysis findings), RBAC Policy viewer, Upstreams status, CSV/JSON export, and hash-chain verification.
+- **Deny-by-Default RBAC Policy Engine (`backend/policies/policy.yaml`)**: Role inheritance, least-privilege `tools/list` filtering, `require_approval` checks, and argument constraints.
+- **Tool Definition Pinning (`TOOL_PINNING_ENABLED`, `TOOL_PINNING_MODE`)**: Computes canonical SHA-256 hashes of tool definitions on `tools/list`, blocks rug-pull mutations with structured diffs, scans descriptions for poisoning (regex + advisory Gemini), and flags homoglyph/Levenshtein tool squatting.
+- **Argument-Level Policy (`ARG_POLICY_ENABLED`, `ARG_POLICY_DRY_RUN`)**: Role-scoped rules for file path traversal/prefix checks, SSRF protection (blocking private IPs, localhost, non-HTTPS), sensitive patterns (API keys, SSN, credit cards), and dry-run logging.
+- **Multi-Turn Chain Analysis (`CHAIN_ANALYSIS_ENABLED`)**: Tracks bounded per-session tool history, scores suspicious sequences (exfiltration chains, enumeration, injection-to-privilege, probing after denial) with time decay, and triggers warn / require-approval / block thresholds.
+- **Human-in-the-Loop Approval (`APPROVAL_ENABLED`, `APPROVAL_TIMEOUT_MS`)**: Holds high-risk or high-session-risk requests in a pending queue (PostgreSQL + in-memory), enforces admin-only non-self-approval, and binds execution to a single-use request hash (default deny on timeout).
+- **Dual-Layer Request & Response Protection**: Scans outgoing arguments and incoming responses for secrets, PII, and prompt injection using regex + advisory Google Gemini analysis with automatic regex fallback.
+- **Built-in Attack & Security Score Harness (`npm run attack-test`)**: Runs 13 deterministic security checks across 8 attack categories against mock components, outputs a severity-weighted `0–100` score, and stores run history.
+- **Tamper-Evident Audit Logging**: SHA-256 hash-chained audit events (`PostgresAuditStore` with `FileAuditStore` fallback), search/export API, and CLI verifier (`npm run audit:verify`).
+- **Security Console (`dashboard/`)**: Audit Log (with inline expandable event details), Pinned Tools (diff view + approve/revoke), Session Risk, Approvals queue, Security Score trend, RBAC Policy viewer, and Upstreams status.
 
-> **Security Note**: Pattern-based and LLM-based detection are risk-reduction controls. Primary enforcement relies on defense in depth: deny-by-default RBAC, argument constraints, rate limits, and tamper-evident audit logging.
+## Example Policy Config (`backend/policies/policy.example.yaml`)
+```yaml
+argument_policies:
+  - id: safe-file-paths
+    tool: fs.read_file
+    roles: ["support-agent", "dev-agent"]
+    args:
+      path:
+        path:
+          allowed_prefixes: ["/workspace/docs/"]
+          block_traversal: true
+          block_symlinks: true
+  - id: ssrf-protection
+    tool: net.fetch
+    args:
+      url:
+        url:
+          allowed_schemes: ["https"]
+          block_private_ips: true
+```
 
 ## Quick Start
 
@@ -27,18 +45,18 @@ docker compose up -d
 ```
 
 ### 2. Configure Environment & Start the Backend Gateway
-In `backend/.env`, set `DATABASE_URL=postgresql://mcp:mcp_secret@localhost:5433/mcp_gateway` and optionally `GEMINI_API_KEY` (with `GEMINI_MODEL=gemini-3.5-flash-lite`).
+Copy `.env.example` to `backend/.env` and set `DATABASE_URL=postgresql://mcp:mcp_secret@localhost:5433/mcp_gateway` (plus optional `GEMINI_API_KEY`).
 ```powershell
 cd backend
 npm install
 npm run dev
 ```
 
-### 3. Run the Agent Traffic & Attack Simulation
-In another terminal (simulates normal calls, RBAC denial, secret leak, prompt injection, poisoned response, and rate limiting):
+### 3. Run Simulations & Security Scoring
 ```powershell
 cd backend
-npm run agent:simulate
+npm run agent:simulate   # Live traffic + attack simulation against running gateway
+npm run attack-test      # Built-in 8-category security scoring harness (0-100)
 ```
 
 ### 4. Start the Dashboard

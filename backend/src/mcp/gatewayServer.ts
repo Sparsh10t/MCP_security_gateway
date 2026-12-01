@@ -26,6 +26,11 @@ import { env } from "../config/env.js";
 import { applyResponseFiltersWithGemini } from "../filters/pipeline.js";
 import { inspectToolArgumentsWithGemini } from "../inspect/requestInspector.js";
 import type { PolicyEngine } from "../policy/evaluator.js";
+import type { ApprovalManager } from "../approval/approvalManager.js";
+import type { ArgumentPolicyEngine } from "../policy/argumentPolicy.js";
+import type { ToolPinningManager } from "../pinning/toolPinning.js";
+import type { MultiTurnChainAnalyzer } from "../risk/chainAnalyzer.js";
+import { computeCallTrustScore, type TrustScoreInput } from "../risk/trustScore.js";
 import type { InMemoryRateLimiter } from "../ratelimit/tokenBucket.js";
 import {
   UnknownToolError,
@@ -48,11 +53,19 @@ async function persistAudit(auditLogger: AuditLogger, input: AuditEventInput): P
   }
 }
 
+export interface GatewayFeatureOptions {
+  pinningManager?: ToolPinningManager;
+  argumentPolicyEngine?: ArgumentPolicyEngine;
+  approvalManager?: ApprovalManager;
+  chainAnalyzer?: MultiTurnChainAnalyzer;
+}
+
 export function createGatewayServerFactory(
   upstreamManager: UpstreamManager,
   policyEngine: PolicyEngine,
   auditLogger: AuditLogger,
-  rateLimiter: InMemoryRateLimiter
+  rateLimiter: InMemoryRateLimiter,
+  features?: GatewayFeatureOptions
 ): McpServerFactory {
   return (ctx) => {
     const identity = identityFromAuthInfo(ctx.authInfo);
@@ -82,16 +95,28 @@ export function createGatewayServerFactory(
       const traceId = crypto.randomUUID();
       const { name, arguments: args } = request.params;
       const startedAt = Date.now();
+      const upstreamPrefix = name.includes(".") ? name.split(".")[0] : "default";
+      const sessionId = (ctx as { sessionId?: string }).sessionId ?? `${identity.userId}:${upstreamPrefix}`;
+      const scoreCtx: TrustScoreInput = { authOk: true, rbacEffect: "allow" };
 
       // --- Step 1 & 2: RBAC policy check ---
       const decision = policyEngine.evaluateToolCall(identity, name, args);
-      if (!decision.allowed) {
+      let requiresHumanApproval = decision.effect === "require_approval";
+      let approvalReason = decision.reason;
+      scoreCtx.rbacEffect = decision.effect;
+
+      if (!decision.allowed && !requiresHumanApproval) {
         const latencyMs = Date.now() - startedAt;
+        features?.chainAnalyzer?.recordOutcome(sessionId, identity.userId, name, args, {
+          denied: true,
+          hadInjection: false,
+        });
         await persistAudit(auditLogger, {
           traceId, userId: identity.userId, roles: identity.roles, tool: name,
           ...(args !== undefined ? { args } : {}),
-          decision: decision.effect === "require_approval" ? "require_approval" : "deny",
+          decision: "deny",
           reasonCode: decision.reasonCode, latencyMs,
+          trustScore: computeCallTrustScore(scoreCtx),
         });
         console.warn(`[gateway] tools/call DENIED user=${identity.userId} tool=${name} code=${decision.reasonCode} (${latencyMs}ms)`);
         throw new ProtocolError(POLICY_DENIED_RPC_CODE, `${decision.reasonCode}: ${decision.reason}`, {
@@ -100,14 +125,61 @@ export function createGatewayServerFactory(
         });
       }
 
+      // If RBAC marked require_approval AND approvalManager is disabled, fail-closed deny
+      if (requiresHumanApproval && (!features?.approvalManager || !features.approvalManager.isEnabled())) {
+        const latencyMs = Date.now() - startedAt;
+        await persistAudit(auditLogger, {
+          traceId, userId: identity.userId, roles: identity.roles, tool: name,
+          ...(args !== undefined ? { args } : {}),
+          decision: "require_approval",
+          reasonCode: decision.reasonCode, latencyMs,
+        });
+        throw new ProtocolError(POLICY_DENIED_RPC_CODE, `${decision.reasonCode}: ${decision.reason}`, {
+          traceId, reasonCode: decision.reasonCode, effect: decision.effect, tool: name,
+          userId: identity.userId, roles: identity.roles,
+        });
+      }
+
+      // --- Step 2.5: Argument-Level Policy (after RBAC) ---
+      let dryRunFindings: import("../audit/types.js").AuditFinding[] = [];
+      if (features?.argumentPolicyEngine) {
+        const argPolicyRes = features.argumentPolicyEngine.evaluate(identity, name, args);
+        scoreCtx.argPolicyViolations = argPolicyRes.violations.length;
+        scoreCtx.argPolicyDryRun = argPolicyRes.dryRun;
+        if (!argPolicyRes.allowed) {
+          const latencyMs = Date.now() - startedAt;
+          const summary = argPolicyRes.violations.map((v) => `${v.ruleId}:${v.code}`).join(", ");
+          await persistAudit(auditLogger, {
+            traceId, userId: identity.userId, roles: identity.roles, tool: name,
+            ...(args !== undefined ? { args } : {}),
+            decision: "deny",
+            reasonCode: "ARG_POLICY_VIOLATION",
+            findings: argPolicyRes.findings,
+            latencyMs,
+            trustScore: computeCallTrustScore(scoreCtx),
+          });
+          console.warn(`[gateway] tools/call ARG_POLICY_VIOLATION user=${identity.userId} tool=${name} rules=[${summary}] (${latencyMs}ms)`);
+          throw new ProtocolError(
+            POLICY_DENIED_RPC_CODE,
+            `ARG_POLICY_VIOLATION: ${argPolicyRes.violations.map((v) => v.message).join("; ")}`,
+            { traceId, reasonCode: "ARG_POLICY_VIOLATION", violations: argPolicyRes.violations }
+          );
+        }
+        if (argPolicyRes.findings.length > 0) {
+          dryRunFindings = argPolicyRes.findings;
+        }
+      }
+
       // --- Step 3: Rate limiter ---
       const rate = rateLimiter.consume(identity.userId, name, decision.rateLimitPerMinute);
       if (!rate.allowed) {
+        scoreCtx.rateLimited = true;
         const latencyMs = Date.now() - startedAt;
         await persistAudit(auditLogger, {
           traceId, userId: identity.userId, roles: identity.roles, tool: name,
           ...(args !== undefined ? { args } : {}),
           decision: "rate_limited", reasonCode: "RATE_LIMITED", latencyMs,
+          trustScore: computeCallTrustScore(scoreCtx),
         });
         console.warn(`[gateway] tools/call RATE_LIMITED user=${identity.userId} tool=${name} retryAfter=${rate.retryAfterSeconds}s`);
         throw new ProtocolError(
@@ -117,15 +189,44 @@ export function createGatewayServerFactory(
         );
       }
 
+      // --- Step 3.5: Tool Definition Pinning (rug-pull check) ---
+      if (features?.pinningManager) {
+        const pinCheck = features.pinningManager.checkToolAllowed(name);
+        if (pinCheck.record) {
+          scoreCtx.pinStatus = pinCheck.record.status;
+          scoreCtx.hasSquattingFlag = pinCheck.record.squattingFlags.length > 0;
+        }
+        if (!pinCheck.allowed) {
+          const latencyMs = Date.now() - startedAt;
+          const reasonCode = pinCheck.reasonCode ?? "TOOL_RUG_PULL_DETECTED";
+          await persistAudit(auditLogger, {
+            traceId, userId: identity.userId, roles: identity.roles, tool: name,
+            ...(args !== undefined ? { args } : {}),
+            decision: reasonCode === "TOOL_PIN_PENDING" ? "pending_approval" : "blocked",
+            reasonCode,
+            findings: pinCheck.record?.poisoningFindings ?? [],
+            latencyMs,
+            trustScore: computeCallTrustScore(scoreCtx),
+          });
+          console.warn(`[gateway] tools/call ${reasonCode} user=${identity.userId} tool=${name} (${latencyMs}ms)`);
+          throw new ProtocolError(POLICY_DENIED_RPC_CODE, `${reasonCode}: ${pinCheck.reason}`, {
+            traceId, reasonCode, tool: name,
+          });
+        }
+      }
+
       // --- Step 4: Scan arguments for secrets & prompt injection ---
       const inspection = await inspectToolArgumentsWithGemini(name, args);
       if (!inspection.passed) {
         const latencyMs = Date.now() - startedAt;
         const reasonCode = inspection.reasonCode ?? "SECRET_IN_ARGUMENTS";
+        scoreCtx.hasArgSecret = reasonCode === "SECRET_IN_ARGUMENTS";
+        scoreCtx.hasArgInjection = reasonCode === "PROMPT_INJECTION_IN_ARGUMENTS";
         await persistAudit(auditLogger, {
           traceId, userId: identity.userId, roles: identity.roles, tool: name,
           ...(args !== undefined ? { args } : {}),
           decision: "deny", reasonCode, findings: inspection.findings, latencyMs,
+          trustScore: computeCallTrustScore({ ...scoreCtx, findings: inspection.findings }),
         });
         console.warn(`[gateway] tools/call ${reasonCode} user=${identity.userId} tool=${name} (${latencyMs}ms)`);
         throw new ProtocolError(POLICY_DENIED_RPC_CODE, `${reasonCode}: ${inspection.reason}`, {
@@ -133,17 +234,90 @@ export function createGatewayServerFactory(
         });
       }
 
+      // --- Step 4.2: Multi-Turn Chain Analysis (Feature 2) ---
+      if (features?.chainAnalyzer?.isEnabled()) {
+        const chainEval = features.chainAnalyzer.evaluateCall(
+          sessionId,
+          identity.userId,
+          name,
+          args
+        );
+        scoreCtx.sessionAction = chainEval.action;
+        scoreCtx.sessionRiskScore = chainEval.riskScore;
+        if (chainEval.findings.length > 0) {
+          dryRunFindings = [...dryRunFindings, ...chainEval.findings];
+        }
+        if (chainEval.action === "block") {
+          const latencyMs = Date.now() - startedAt;
+          features.chainAnalyzer.recordOutcome(sessionId, identity.userId, name, args, {
+            denied: true,
+            hadInjection: false,
+          });
+          await persistAudit(auditLogger, {
+            traceId, userId: identity.userId, roles: identity.roles, tool: name,
+            ...(args !== undefined ? { args } : {}),
+            decision: "blocked",
+            reasonCode: "SESSION_RISK_BLOCKED",
+            findings: dryRunFindings,
+            latencyMs,
+            trustScore: computeCallTrustScore({ ...scoreCtx, findings: dryRunFindings }),
+          });
+          throw new ProtocolError(
+            POLICY_DENIED_RPC_CODE,
+            `SESSION_RISK_BLOCKED: Session risk score (${chainEval.riskScore}) exceeded block threshold`,
+            { traceId, reasonCode: "SESSION_RISK_BLOCKED", riskScore: chainEval.riskScore }
+          );
+        }
+        if (chainEval.action === "require_approval") {
+          requiresHumanApproval = true;
+          approvalReason = `Session risk score (${chainEval.riskScore}) requires human approval`;
+        }
+      }
+
+      // --- Step 4.5: Human-in-the-Loop Approval (Feature 4) ---
+      if (requiresHumanApproval && features?.approvalManager?.isEnabled()) {
+        const pending = await features.approvalManager.createPendingRequest({
+          requesterId: identity.userId,
+          requesterRoles: identity.roles,
+          tool: name,
+          ...(args !== undefined ? { args } : {}),
+          reason: approvalReason,
+        });
+
+        const decided = await features.approvalManager.waitForDecision(pending.id);
+        if (decided.status !== "approved") {
+          const latencyMs = Date.now() - startedAt;
+          const code = decided.status === "expired" ? "APPROVAL_EXPIRED" : "APPROVAL_DENIED";
+          throw new ProtocolError(
+            POLICY_DENIED_RPC_CODE,
+            `${code}: ${decided.decisionComment ?? "Request was not approved"}`,
+            { traceId, reasonCode: code, approvalId: pending.id, status: decided.status }
+          );
+        }
+
+        // Single-use consumption bound to exact request hash
+        await features.approvalManager.consumeApproved(pending.id, identity.userId, name, args);
+      }
+
       // --- Steps 5 & 6: Call upstream + filter the response ---
       try {
         const { result, entry } = await upstreamManager.callTool(name, args);
         const filtered = await applyResponseFiltersWithGemini(name, result, policyEngine.getResponseFilters());
         const latencyMs = Date.now() - startedAt;
+        const hadInjection = filtered.findings.some(
+          (f) => f.category === "prompt_injection" && (f.action !== "allow" || f.injectionDetected === true)
+        );
+        features?.chainAnalyzer?.recordOutcome(sessionId, identity.userId, name, args, {
+          denied: filtered.blocked,
+          hadInjection,
+        });
 
         if (filtered.blocked) {
           await persistAudit(auditLogger, {
             traceId, userId: identity.userId, roles: identity.roles, tool: name,
             ...(args !== undefined ? { args } : {}),
             decision: "blocked", reasonCode: "RESPONSE_BLOCKED", findings: filtered.findings, latencyMs,
+            trustScore: computeCallTrustScore({ ...scoreCtx, responseBlocked: true, findings: filtered.findings }),
           });
           console.warn(`[gateway] tools/call RESPONSE_BLOCKED user=${identity.userId} tool=${name} (${latencyMs}ms)`);
           throw new ProtocolError(POLICY_DENIED_RPC_CODE, filtered.blockReason ?? "RESPONSE_BLOCKED", {
@@ -155,12 +329,18 @@ export function createGatewayServerFactory(
           (f) => f.action !== "allow" && f.action !== "fallback_deterministic"
         );
 
+        const combinedFindings = [...dryRunFindings, ...filtered.findings];
         await persistAudit(auditLogger, {
           traceId, userId: identity.userId, roles: identity.roles, tool: name,
           ...(args !== undefined ? { args } : {}),
           decision: filtered.redacted ? "allow_redacted" : "allow",
           reasonCode: result.isError ? "UPSTREAM_TOOL_ERROR" : hasActionableFinding ? "ALLOWED_WITH_FINDINGS" : "ALLOWED",
-          findings: filtered.findings, latencyMs,
+          findings: combinedFindings, latencyMs,
+          trustScore: computeCallTrustScore({
+            ...scoreCtx,
+            responseRedacted: filtered.redacted,
+            findings: combinedFindings,
+          }),
         });
 
         console.log(`[gateway] tools/call ${filtered.redacted ? "ALLOW_REDACTED" : "ALLOW"} user=${identity.userId} role=${decision.matchedRole ?? "-"} ${name} findings=${filtered.findings.length} (${latencyMs}ms)`);

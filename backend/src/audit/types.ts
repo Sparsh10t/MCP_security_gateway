@@ -1,3 +1,5 @@
+import type { CallTrustScore } from "../risk/trustScore.js";
+
 export type AuditDecision =
   | "allow"
   | "allow_redacted"
@@ -5,6 +7,7 @@ export type AuditDecision =
   | "deny"
   | "rate_limited"
   | "require_approval"
+  | "pending_approval"
   | "auth_failed"
   | "upstream_error";
 
@@ -37,6 +40,7 @@ export interface AuditEventPayload {
   reasonCode: string;
   findings: AuditFinding[];
   latencyMs: number;
+  trustScore?: CallTrustScore;
 }
 
 export interface AuditEventRecord extends AuditEventPayload {
@@ -55,6 +59,7 @@ export interface AuditEventInput {
   reasonCode: string;
   findings?: AuditFinding[];
   latencyMs: number;
+  trustScore?: CallTrustScore;
 }
 
 export interface AuditQueryFilter {

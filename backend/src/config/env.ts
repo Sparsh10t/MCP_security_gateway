@@ -28,6 +28,32 @@ const envSchema = z.object({
     .string()
     .optional()
     .transform((v) => v === "true"),
+  TOOL_PINNING_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v !== "false"),
+  TOOL_PINNING_MODE: z
+    .enum(["trust_on_first_use", "require_approval"])
+    .default("trust_on_first_use"),
+  ARG_POLICY_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v !== "false"),
+  ARG_POLICY_DRY_RUN: z
+    .string()
+    .optional()
+    .transform((v) => v === "true"),
+  ARG_POLICY_PATH: z.string().optional(),
+  APPROVAL_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v !== "false"),
+  APPROVAL_TIMEOUT_MS: z.coerce.number().int().positive().default(300000),
+  CHAIN_ANALYSIS_ENABLED: z
+    .string()
+    .optional()
+    .transform((v) => v !== "false"),
+  CHAIN_RULES_PATH: z.string().optional(),
 });
 
 export const env = envSchema.parse(process.env);

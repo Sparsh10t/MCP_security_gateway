@@ -37,6 +37,7 @@ export class AuditLogger {
         reasonCode: input.reasonCode,
         findings: input.findings ?? [],
         latencyMs: Math.max(0, Math.round(input.latencyMs)),
+        ...(input.trustScore !== undefined ? { trustScore: input.trustScore } : {}),
       };
 
       const hash = computeEventHash(prevHash, payload);

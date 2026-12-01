@@ -1,0 +1,73 @@
+version: 1
+defaults:
+  effect: deny
+
+roles:
+  support-agent:
+    allow:
+      - tool: demo.greet
+        rate:
+          per_minute: 5
+      - tool: jira.get_issue
+        constraints:
+          issueId:
+            matches: "^SUP-[0-9]+$"
+      - tool: jira.list_issues
+        constraints:
+          project:
+            in: ["SUP"]
+
+  dev-agent:
+    inherits: [support-agent]
+    allow:
+      - tool: jira.get_issue
+        constraints:
+          issueId:
+            matches: "^(SUP|PAY)-[0-9]+$"
+      - tool: jira.add_comment
+        rate:
+          per_minute: 20
+
+  admin-agent:
+    allow:
+      - tool: "*"
+    require_approval:
+      - tool: jira.delete_issue
+
+response_filters:
+  default:
+    pii: mask
+    secrets: redact
+    injection: block
+
+argument_policies:
+  - id: safe-file-paths
+    tool: fs.read_file
+    roles: ["support-agent", "dev-agent"]
+    args:
+      path:
+        path:
+          allowed_prefixes: ["/workspace/docs/", "/tmp/public/"]
+          denied_prefixes: ["/workspace/docs/secrets/"]
+          block_traversal: true
+          block_symlinks: true
+
+  - id: ssrf-protection
+    tool: net.fetch
+    args:
+      url:
+        url:
+          allowed_schemes: ["https"]
+          allowed_domains: ["api.github.com", "status.example.com"]
+          block_private_ips: true
+
+  - id: outgoing-sensitive-guard
+    tool: jira.add_comment
+    dry_run: false
+    args:
+      body:
+        max_length: 500
+        sensitive:
+          block_secrets: true
+          block_ssn: true
+          block_credit_card: true

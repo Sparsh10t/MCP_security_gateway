@@ -41,6 +41,7 @@ export interface PolicyDocument {
   };
   roles: Record<string, RoleDefinition>;
   response_filters?: Record<string, ResponseFilterRule>;
+  argument_policies?: Array<import("./argumentPolicy.js").ArgumentPolicyRule>;
 }
 
 export interface ResolvedRole {

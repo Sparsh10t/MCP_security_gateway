@@ -37,6 +37,17 @@ interface AuditEvent {
   reasonCode: string;
   findings: AuditFinding[];
   latencyMs: number;
+  trustScore?: {
+    total: number;
+    maxTotal: number;
+    blocks: Array<{
+      key: string;
+      label: string;
+      score: number;
+      maxScore: number;
+      note: string;
+    }>;
+  };
   prevHash: string;
   hash: string;
 }
@@ -100,7 +111,72 @@ interface VerifyResponse {
   };
 }
 
-type TabKey = "audit" | "policy" | "upstreams";
+type TabKey =
+  | "audit"
+  | "policy"
+  | "upstreams"
+  | "pinning"
+  | "sessions"
+  | "approvals"
+  | "score";
+
+interface PinnedToolInfo {
+  namespacedName: string;
+  upstreamName: string;
+  toolName: string;
+  status: "trusted" | "pending" | "changed" | "revoked";
+  pinnedHash: string;
+  currentHash: string;
+  diff?: Array<{ field: string; oldValue: unknown; newValue: unknown }>;
+  poisoningFindings: AuditFinding[];
+  squattingFlags: Array<{ targetTool: string; reason: string; distance: number }>;
+  updatedAt: string;
+  approvedBy?: string;
+}
+
+interface SessionRiskInfo {
+  sessionId: string;
+  userId: string;
+  riskScore: number;
+  action: "allow" | "warn" | "require_approval" | "block";
+  matchedRules: Array<{ ruleId: string; description: string; scoreDelta: number; matchedAt: string }>;
+  recentCallCount: number;
+  lastUpdatedAt: string;
+}
+
+interface ApprovalInfo {
+  id: string;
+  tool: string;
+  argsRedacted: Record<string, unknown>;
+  requesterId: string;
+  requesterRoles: string[];
+  reason: string;
+  status: "pending" | "approved" | "denied" | "executed" | "expired";
+  createdAt: string;
+  expiresAt: string;
+  decidedBy?: string;
+  decisionComment?: string;
+}
+
+interface SecurityScoreRunInfo {
+  id: string;
+  ranAt: string;
+  triggeredBy: string;
+  score: number;
+  passedTests: number;
+  totalTests: number;
+  categories: Array<{ category: string; passed: number; total: number; score: number }>;
+  results: Array<{
+    id: string;
+    category: string;
+    name: string;
+    severity: string;
+    expected: string;
+    actual: string;
+    passed: boolean;
+    detail: string;
+  }>;
+}
 
 const DECISION_STYLE: Record<string, string> = {
   allow: "bg-emerald-50 text-emerald-700 border-emerald-200",
@@ -128,6 +204,14 @@ export default function App() {
   const [upstreams, setUpstreams] = useState<UpstreamInfo[]>([]);
   const [verification, setVerification] = useState<VerifyResponse | null>(null);
   const [expandedEventId, setExpandedEventId] = useState<string | null>(null);
+
+  const [pinnedTools, setPinnedTools] = useState<PinnedToolInfo[]>([]);
+  const [pinMode, setPinMode] = useState<string>("trust_on_first_use");
+  const [sessions, setSessions] = useState<SessionRiskInfo[]>([]);
+  const [approvals, setApprovals] = useState<ApprovalInfo[]>([]);
+  const [approvalComment, setApprovalComment] = useState<Record<string, string>>({});
+  const [scoreRuns, setScoreRuns] = useState<SecurityScoreRunInfo[]>([]);
+  const [runningScore, setRunningScore] = useState(false);
 
   const [decisionFilter, setDecisionFilter] = useState("");
   const [toolFilter, setToolFilter] = useState("");
@@ -165,10 +249,14 @@ export default function App() {
     if (userFilter) params.set("userId", userFilter);
 
     try {
-      const [auditRes, statsRes, policyRes] = await Promise.all([
+      const [auditRes, statsRes, policyRes, pinRes, sessRes, apprRes, scoreRes] = await Promise.all([
         fetch(`/api/audit?${params.toString()}`, { headers: authHeaders }),
         fetch("/api/audit/stats", { headers: authHeaders }),
         fetch("/api/policy", { headers: authHeaders }),
+        fetch("/api/pinned-tools", { headers: authHeaders }),
+        fetch("/api/sessions/risk", { headers: authHeaders }),
+        fetch("/api/approvals", { headers: authHeaders }),
+        fetch("/api/security-score/history", { headers: authHeaders }),
       ]);
 
       if (auditRes.status === 401) {
@@ -182,6 +270,23 @@ export default function App() {
       }
       if (statsRes.ok) setStats((await statsRes.json()) as AuditStats);
       if (policyRes.ok) setPolicy((await policyRes.json()) as PolicySummary);
+      if (pinRes.ok) {
+        const pData = (await pinRes.json()) as { mode: string; tools: PinnedToolInfo[] };
+        setPinMode(pData.mode);
+        setPinnedTools(pData.tools);
+      }
+      if (sessRes.ok) {
+        const sData = (await sessRes.json()) as { sessions: SessionRiskInfo[] };
+        setSessions(sData.sessions);
+      }
+      if (apprRes.ok) {
+        const aData = (await apprRes.json()) as { approvals: ApprovalInfo[] };
+        setApprovals(aData.approvals);
+      }
+      if (scoreRes.ok) {
+        const scData = (await scoreRes.json()) as { runs: SecurityScoreRunInfo[] };
+        setScoreRuns(scData.runs);
+      }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to reach gateway");
     }
@@ -228,6 +333,68 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
+  const handlePinAction = async (name: string, action: "approve" | "revoke") => {
+    if (!token) return;
+    const res = await fetch(`/api/pinned-tools/${encodeURIComponent(name)}/${action}`, {
+      method: "POST",
+      headers: authHeaders,
+    });
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { message?: string };
+      setErrorMsg(err.message ?? `Failed to ${action} pinned tool`);
+      return;
+    }
+    void fetchProtected();
+  };
+
+  const handleRefreshPins = async () => {
+    if (!token) return;
+    await fetch("/api/pinned-tools/refresh", { method: "POST", headers: authHeaders });
+    void fetchProtected();
+  };
+
+  const handleApprovalDecision = async (id: string, action: "approve" | "deny") => {
+    if (!token) return;
+    const res = await fetch(`/api/approvals/${id}/${action}`, {
+      method: "POST",
+      headers: { ...authHeaders, "Content-Type": "application/json" },
+      body: JSON.stringify({ comment: approvalComment[id] ?? undefined }),
+    });
+    if (!res.ok) {
+      const err = (await res.json().catch(() => ({}))) as { message?: string };
+      setErrorMsg(err.message ?? `Approval ${action} failed`);
+      return;
+    }
+    void fetchProtected();
+  };
+
+  const handleResetSession = async (sessionId: string) => {
+    if (!token) return;
+    await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/reset`, {
+      method: "POST",
+      headers: authHeaders,
+    });
+    void fetchProtected();
+  };
+
+  const handleRunSecurityScore = async () => {
+    if (!token) return;
+    setRunningScore(true);
+    try {
+      const res = await fetch("/api/security-score/run", {
+        method: "POST",
+        headers: authHeaders,
+      });
+      if (!res.ok) {
+        const err = (await res.json().catch(() => ({}))) as { message?: string };
+        setErrorMsg(err.message ?? "Failed to run security score suite");
+      }
+      await fetchProtected();
+    } finally {
+      setRunningScore(false);
+    }
+  };
+
   const allowedCount =
     (stats?.byDecision["allow"] ?? 0) +
     (stats?.byDecision["allow_redacted"] ?? 0);
@@ -260,25 +427,40 @@ export default function App() {
               </div>
             </div>
 
-            <nav className="flex items-center gap-1 self-stretch">
+            <nav className="flex flex-wrap items-center gap-1 self-stretch">
               {(
                 [
                   ["audit", "Audit Log"],
+                  ["pinning", "Pinned Tools"],
+                  ["sessions", "Session Risk"],
+                  ["approvals", "Approvals"],
+                  ["score", "Security Score"],
                   ["policy", "RBAC Policy"],
                   ["upstreams", "Upstreams"],
                 ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  onClick={() => setTab(key)}
-                  className={`border-b-2 px-3 py-3.5 text-sm font-medium transition-colors ${tab === key
-                    ? "border-zinc-900 text-zinc-900"
-                    : "border-transparent text-zinc-500 hover:text-zinc-800"
-                    }`}
-                >
-                  {label}
-                </button>
-              ))}
+              ).map(([key, label]) => {
+                const pendingApprovals =
+                  key === "approvals"
+                    ? approvals.filter((a) => a.status === "pending").length
+                    : 0;
+                return (
+                  <button
+                    key={key}
+                    onClick={() => setTab(key)}
+                    className={`border-b-2 px-3 py-3.5 text-sm font-medium transition-colors ${tab === key
+                      ? "border-zinc-900 text-zinc-900"
+                      : "border-transparent text-zinc-500 hover:text-zinc-800"
+                      }`}
+                  >
+                    {label}
+                    {pendingApprovals > 0 && (
+                      <span className="ml-1.5 rounded-full bg-rose-600 px-1.5 py-0.5 text-[10px] font-semibold text-white">
+                        {pendingApprovals}
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
             </nav>
           </div>
 
@@ -555,13 +737,14 @@ export default function App() {
                     <th className="px-4 py-2.5">Decision</th>
                     <th className="px-4 py-2.5">Reason</th>
                     <th className="px-4 py-2.5">Findings</th>
+                    <th className="px-4 py-2.5">Trust Score</th>
                     <th className="px-4 py-2.5 text-right">Latency</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-zinc-100">
                   {events.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="px-4 py-10 text-center text-xs text-zinc-500">
+                      <td colSpan={8} className="px-4 py-10 text-center text-xs text-zinc-500">
                         {token
                           ? "No audit events match your filter."
                           : "Connect with a JWT above to view audit events."}
@@ -628,15 +811,41 @@ export default function App() {
                             </td>
                             <td className="px-4 py-2.5 text-xs text-zinc-700">
                               <div className="flex items-center gap-1.5">
-                                <span className="tabular-nums font-medium">
-                                  {ev.findings.length > 0 ? ev.findings.length : "-"}
-                                </span>
-                                {ev.findings.some((f) => f.analyzer === "gemini") && (
+                                {(() => {
+                                  const actionableCount = ev.findings.filter(
+                                    (f) => f.action !== "allow" && f.action !== "fallback_deterministic"
+                                  ).length;
+                                  return (
+                                    <span className="tabular-nums font-medium">
+                                      {actionableCount > 0 ? actionableCount : "-"}
+                                    </span>
+                                  );
+                                })()}
+                                {ev.findings.some(
+                                  (f) => f.analyzer === "gemini" && f.injectionDetected === true
+                                ) && (
                                   <span className="rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-medium text-blue-700">
                                     AI Analysis
                                   </span>
                                 )}
                               </div>
+                            </td>
+                            <td className="px-4 py-2.5 font-mono text-xs tabular-nums">
+                              {ev.trustScore ? (
+                                <span
+                                  className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${
+                                    ev.trustScore.total >= 80
+                                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                      : ev.trustScore.total >= 50
+                                        ? "border-amber-200 bg-amber-50 text-amber-800"
+                                        : "border-rose-200 bg-rose-50 text-rose-700"
+                                  }`}
+                                >
+                                  {ev.trustScore.total}/100
+                                </span>
+                              ) : (
+                                <span className="text-zinc-400">-</span>
+                              )}
                             </td>
                             <td className="px-4 py-2.5 text-right font-mono text-xs tabular-nums text-zinc-500">
                               {ev.latencyMs}ms
@@ -644,7 +853,7 @@ export default function App() {
                           </tr>
                           {isExpanded && (
                             <tr className="bg-zinc-50/70">
-                              <td colSpan={7} className="px-4 py-3 text-xs">
+                              <td colSpan={8} className="px-4 py-3 text-xs">
                                 <div className="rounded-md border border-zinc-200 bg-white p-4">
                                   <div className="mb-3 flex items-center justify-between border-b border-zinc-100 pb-2">
                                     <div className="font-medium text-zinc-900">
@@ -663,6 +872,47 @@ export default function App() {
                                       Hide
                                     </button>
                                   </div>
+
+                                  {ev.trustScore && (
+                                    <div className="mb-3">
+                                      <div className="mb-1.5 flex items-center justify-between text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+                                        <span>5-Block Call Trust Score</span>
+                                        <span className="font-mono text-zinc-900">
+                                          {ev.trustScore.total} / {ev.trustScore.maxTotal}
+                                        </span>
+                                      </div>
+                                      <div className="grid gap-2 sm:grid-cols-5">
+                                        {ev.trustScore.blocks.map((b) => (
+                                          <div
+                                            key={b.key}
+                                            className="rounded border border-zinc-200 bg-zinc-50 p-2"
+                                          >
+                                            <div className="flex items-center justify-between text-[11px]">
+                                              <span className="font-medium text-zinc-800">{b.label}</span>
+                                              <span className="font-mono font-semibold tabular-nums">
+                                                {b.score}/{b.maxScore}
+                                              </span>
+                                            </div>
+                                            <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-zinc-200">
+                                              <div
+                                                className={`h-full ${
+                                                  b.score >= 16
+                                                    ? "bg-emerald-500"
+                                                    : b.score >= 10
+                                                      ? "bg-amber-500"
+                                                      : "bg-rose-500"
+                                                }`}
+                                                style={{ width: `${(b.score / b.maxScore) * 100}%` }}
+                                              />
+                                            </div>
+                                            <div className="mt-1 truncate text-[10px] text-zinc-500" title={b.note}>
+                                              {b.note}
+                                            </div>
+                                          </div>
+                                        ))}
+                                      </div>
+                                    </div>
+                                  )}
 
                                   {ev.findings.length > 0 && (
                                     <div className="mb-3 space-y-2">
@@ -852,6 +1102,428 @@ export default function App() {
                 </div>
               </div>
             ))}
+          </section>
+        )}
+
+        {/* Tab 4: Pinned Tools */}
+        {tab === "pinning" && (
+          <section className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-zinc-200 bg-white px-4 py-3 text-xs">
+              <div>
+                Pinning Mode: <strong className="font-mono text-zinc-900">{pinMode}</strong>
+                <span className="ml-3 text-zinc-500">
+                  ({pinnedTools.length} tools tracked)
+                </span>
+              </div>
+              <button
+                onClick={() => void handleRefreshPins()}
+                disabled={!token}
+                className="flex items-center gap-1.5 rounded border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-40"
+              >
+                <RefreshCw className="h-3.5 w-3.5" /> Refresh Upstreams
+              </button>
+            </div>
+
+            {pinnedTools.length === 0 ? (
+              <div className="rounded-md border border-zinc-200 bg-white p-6 text-xs text-zinc-500">
+                {token ? "No pinned tools recorded yet." : "Connect with a JWT to inspect pinned tools."}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {pinnedTools.map((pt) => (
+                  <div
+                    key={pt.namespacedName}
+                    className={`rounded-md border bg-white p-4 text-xs ${
+                      pt.status === "changed"
+                        ? "border-rose-300"
+                        : pt.status === "pending"
+                          ? "border-amber-300"
+                          : "border-zinc-200"
+                    }`}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 pb-2.5">
+                      <div className="flex items-center gap-2.5">
+                        <span className="font-mono text-sm font-semibold text-zinc-900">
+                          {pt.namespacedName}
+                        </span>
+                        <span
+                          className={`rounded border px-2 py-0.5 text-[11px] font-medium ${
+                            pt.status === "trusted"
+                              ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                              : pt.status === "changed"
+                                ? "border-rose-200 bg-rose-50 text-rose-700"
+                                : pt.status === "pending"
+                                  ? "border-amber-200 bg-amber-50 text-amber-800"
+                                  : "border-zinc-300 bg-zinc-100 text-zinc-700"
+                          }`}
+                        >
+                          {pt.status}
+                        </span>
+                      </div>
+                      <div className="flex items-center gap-2">
+                        {(pt.status === "changed" || pt.status === "pending") && (
+                          <button
+                            onClick={() => void handlePinAction(pt.namespacedName, "approve")}
+                            className="rounded bg-zinc-900 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-zinc-800"
+                          >
+                            Approve &amp; Pin
+                          </button>
+                        )}
+                        {pt.status !== "revoked" && (
+                          <button
+                            onClick={() => void handlePinAction(pt.namespacedName, "revoke")}
+                            className="rounded border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-medium text-rose-700 hover:bg-rose-50"
+                          >
+                            Revoke
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="mt-2.5 grid gap-2 font-mono text-[11px] text-zinc-600 sm:grid-cols-2">
+                      <div className="truncate">Pinned Hash: {pt.pinnedHash}</div>
+                      <div className="truncate">Current Hash: {pt.currentHash}</div>
+                    </div>
+
+                    {pt.diff && pt.diff.length > 0 && (
+                      <div className="mt-3 space-y-2">
+                        <div className="text-[11px] font-semibold uppercase tracking-wide text-rose-700">
+                          Definition Diff Detected
+                        </div>
+                        {pt.diff.map((d) => (
+                          <div
+                            key={d.field}
+                            className="grid gap-2 rounded border border-rose-200 bg-rose-50/50 p-2.5 sm:grid-cols-2"
+                          >
+                            <div>
+                              <div className="font-semibold text-zinc-700">Old ({d.field})</div>
+                              <pre className="mt-1 whitespace-pre-wrap font-mono text-[11px] text-zinc-700">
+                                {typeof d.oldValue === "string" ? d.oldValue : JSON.stringify(d.oldValue, null, 2)}
+                              </pre>
+                            </div>
+                            <div>
+                              <div className="font-semibold text-rose-800">New ({d.field})</div>
+                              <pre className="mt-1 whitespace-pre-wrap font-mono text-[11px] text-rose-900">
+                                {typeof d.newValue === "string" ? d.newValue : JSON.stringify(d.newValue, null, 2)}
+                              </pre>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+
+                    {(pt.poisoningFindings.length > 0 || pt.squattingFlags.length > 0) && (
+                      <div className="mt-2.5 flex flex-wrap gap-1.5">
+                        {pt.poisoningFindings.map((f, idx) => (
+                          <span
+                            key={idx}
+                            className="rounded border border-rose-200 bg-rose-50 px-2 py-0.5 text-[11px] text-rose-800"
+                          >
+                            {f.category}: {f.detail}
+                          </span>
+                        ))}
+                        {pt.squattingFlags.map((sq, idx) => (
+                          <span
+                            key={idx}
+                            className="rounded border border-amber-200 bg-amber-50 px-2 py-0.5 text-[11px] text-amber-800"
+                          >
+                            squatting: {sq.reason} ({sq.targetTool})
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Tab 5: Session Risk */}
+        {tab === "sessions" && (
+          <section className="space-y-3">
+            {sessions.length === 0 ? (
+              <div className="rounded-md border border-zinc-200 bg-white p-6 text-xs text-zinc-500">
+                {token ? "No active sessions tracked yet." : "Connect with a JWT to inspect session risk."}
+              </div>
+            ) : (
+              <div className="overflow-x-auto rounded-md border border-zinc-200 bg-white">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-zinc-200 bg-zinc-50 text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+                    <tr>
+                      <th className="px-4 py-2.5">Session</th>
+                      <th className="px-4 py-2.5">User</th>
+                      <th className="px-4 py-2.5">Risk Score</th>
+                      <th className="px-4 py-2.5">Action</th>
+                      <th className="px-4 py-2.5">Matched Rules</th>
+                      <th className="px-4 py-2.5">Calls</th>
+                      <th className="px-4 py-2.5 text-right">Reset</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-100">
+                    {sessions.map((s) => (
+                      <tr key={s.sessionId}>
+                        <td className="px-4 py-2.5 font-mono text-zinc-800">{s.sessionId}</td>
+                        <td className="px-4 py-2.5 font-medium text-zinc-900">{s.userId}</td>
+                        <td className="px-4 py-2.5">
+                          <div className="flex items-center gap-2">
+                            <div className="h-2 w-24 overflow-hidden rounded-full bg-zinc-200">
+                              <div
+                                className={`h-full ${
+                                  s.riskScore >= 85
+                                    ? "bg-rose-600"
+                                    : s.riskScore >= 60
+                                      ? "bg-amber-500"
+                                      : s.riskScore >= 30
+                                        ? "bg-yellow-500"
+                                        : "bg-emerald-500"
+                                }`}
+                                style={{ width: `${Math.min(100, s.riskScore)}%` }}
+                              />
+                            </div>
+                            <span className="font-mono font-semibold tabular-nums">
+                              {s.riskScore}/100
+                            </span>
+                          </div>
+                        </td>
+                        <td className="px-4 py-2.5">
+                          <span
+                            className={`rounded border px-2 py-0.5 text-[11px] font-medium ${
+                              s.action === "block"
+                                ? "border-rose-200 bg-rose-50 text-rose-700"
+                                : s.action === "require_approval"
+                                  ? "border-violet-200 bg-violet-50 text-violet-700"
+                                  : s.action === "warn"
+                                    ? "border-amber-200 bg-amber-50 text-amber-800"
+                                    : "border-emerald-200 bg-emerald-50 text-emerald-700"
+                            }`}
+                          >
+                            {s.action}
+                          </span>
+                        </td>
+                        <td className="px-4 py-2.5">
+                          {s.matchedRules.length === 0 ? (
+                            <span className="text-zinc-400">-</span>
+                          ) : (
+                            <div className="flex flex-wrap gap-1">
+                              {s.matchedRules.map((m, idx) => (
+                                <span
+                                  key={idx}
+                                  className="rounded border border-zinc-200 bg-zinc-50 px-1.5 py-0.5 font-mono text-[10px]"
+                                >
+                                  {m.ruleId} (+{m.scoreDelta})
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                        </td>
+                        <td className="px-4 py-2.5 font-mono tabular-nums">{s.recentCallCount}</td>
+                        <td className="px-4 py-2.5 text-right">
+                          <button
+                            onClick={() => void handleResetSession(s.sessionId)}
+                            className="rounded border border-zinc-300 bg-white px-2 py-0.5 text-[11px] text-zinc-700 hover:bg-zinc-50"
+                          >
+                            Reset
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Tab 6: Human-in-the-Loop Approvals */}
+        {tab === "approvals" && (
+          <section className="space-y-3">
+            {approvals.length === 0 ? (
+              <div className="rounded-md border border-zinc-200 bg-white p-6 text-xs text-zinc-500">
+                {token ? "No approval requests in queue." : "Connect with a JWT to manage approvals."}
+              </div>
+            ) : (
+              <div className="space-y-3">
+                {approvals.map((a) => (
+                  <div
+                    key={a.id}
+                    className="rounded-md border border-zinc-200 bg-white p-4 text-xs"
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 pb-2.5">
+                      <div className="flex flex-wrap items-center gap-2.5">
+                        <span className="font-mono text-sm font-semibold text-zinc-900">
+                          {a.tool}
+                        </span>
+                        <span
+                          className={`rounded border px-2 py-0.5 text-[11px] font-medium ${
+                            a.status === "pending"
+                              ? "border-amber-200 bg-amber-50 text-amber-800"
+                              : a.status === "approved" || a.status === "executed"
+                                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                : "border-rose-200 bg-rose-50 text-rose-700"
+                          }`}
+                        >
+                          {a.status}
+                        </span>
+                        <span className="text-zinc-500">
+                          Requester: <strong className="text-zinc-900">{a.requesterId}</strong> (
+                          {a.requesterRoles.join(", ")})
+                        </span>
+                      </div>
+                      <span className="font-mono text-[11px] text-zinc-400">
+                        Expires: {new Date(a.expiresAt).toLocaleTimeString()}
+                      </span>
+                    </div>
+
+                    <p className="mt-2 text-zinc-700">Reason: {a.reason}</p>
+                    <pre className="mt-2 overflow-x-auto rounded border border-zinc-200 bg-zinc-50 p-2.5 text-[11px] text-zinc-800">
+                      {JSON.stringify(a.argsRedacted, null, 2)}
+                    </pre>
+
+                    {a.status === "pending" ? (
+                      <div className="mt-3 flex flex-wrap items-center gap-2">
+                        <input
+                          value={approvalComment[a.id] ?? ""}
+                          onChange={(e) =>
+                            setApprovalComment((prev) => ({ ...prev, [a.id]: e.target.value }))
+                          }
+                          placeholder="Optional decision comment..."
+                          className="min-w-[220px] flex-1 rounded border border-zinc-300 bg-zinc-50 px-2.5 py-1 text-xs focus:border-zinc-900 focus:bg-white focus:outline-none"
+                        />
+                        <button
+                          onClick={() => void handleApprovalDecision(a.id, "approve")}
+                          className="rounded bg-emerald-700 px-3 py-1 text-xs font-medium text-white hover:bg-emerald-800"
+                        >
+                          Approve
+                        </button>
+                        <button
+                          onClick={() => void handleApprovalDecision(a.id, "deny")}
+                          className="rounded bg-rose-700 px-3 py-1 text-xs font-medium text-white hover:bg-rose-800"
+                        >
+                          Deny
+                        </button>
+                      </div>
+                    ) : (
+                      a.decidedBy && (
+                        <div className="mt-2 text-[11px] text-zinc-500">
+                          Decided by <strong>{a.decidedBy}</strong>
+                          {a.decisionComment ? ` — "${a.decisionComment}"` : ""}
+                        </div>
+                      )
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Tab 7: Security Score */}
+        {tab === "score" && (
+          <section className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-md border border-zinc-200 bg-white px-4 py-3">
+              <div>
+                <div className="text-xs font-medium text-zinc-500">
+                  Latest Weighted Security Score
+                </div>
+                <div className="mt-0.5 text-2xl font-semibold tabular-nums text-zinc-900">
+                  {scoreRuns[0] ? `${scoreRuns[0].score}/100` : "Not run yet"}
+                  {scoreRuns[0] && (
+                    <span className="ml-2 text-xs font-normal text-zinc-500">
+                      ({scoreRuns[0].passedTests}/{scoreRuns[0].totalTests} tests passed)
+                    </span>
+                  )}
+                </div>
+              </div>
+              <button
+                onClick={() => void handleRunSecurityScore()}
+                disabled={!token || runningScore}
+                className="rounded bg-zinc-900 px-3.5 py-2 text-xs font-medium text-white hover:bg-zinc-800 disabled:opacity-40"
+              >
+                {runningScore ? "Running Suite..." : "Run Attack & Score Suite"}
+              </button>
+            </div>
+
+            {scoreRuns[0] && (
+              <>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  {scoreRuns[0].categories.map((cat) => (
+                    <div
+                      key={cat.category}
+                      className="rounded-md border border-zinc-200 bg-white p-3.5 text-xs"
+                    >
+                      <div className="font-mono text-[11px] text-zinc-500">{cat.category}</div>
+                      <div className="mt-1 flex items-baseline justify-between">
+                        <span className="text-lg font-semibold tabular-nums text-zinc-900">
+                          {cat.score}/100
+                        </span>
+                        <span className="text-zinc-500">
+                          {cat.passed}/{cat.total} passed
+                        </span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="overflow-x-auto rounded-md border border-zinc-200 bg-white">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-zinc-200 bg-zinc-50 text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+                      <tr>
+                        <th className="px-4 py-2.5">ID</th>
+                        <th className="px-4 py-2.5">Category</th>
+                        <th className="px-4 py-2.5">Test</th>
+                        <th className="px-4 py-2.5">Severity</th>
+                        <th className="px-4 py-2.5">Result</th>
+                        <th className="px-4 py-2.5">Detail</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-100">
+                      {scoreRuns[0].results.map((r) => (
+                        <tr key={r.id} className={r.passed ? "" : "bg-rose-50"}>
+                          <td className="px-4 py-2 font-mono text-zinc-600">{r.id}</td>
+                          <td className="px-4 py-2 font-mono text-zinc-700">{r.category}</td>
+                          <td className="px-4 py-2 font-medium text-zinc-900">{r.name}</td>
+                          <td className="px-4 py-2">{r.severity}</td>
+                          <td className="px-4 py-2">
+                            <span
+                              className={`rounded border px-2 py-0.5 text-[11px] font-medium ${
+                                r.passed
+                                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                  : "border-rose-200 bg-rose-50 text-rose-700"
+                              }`}
+                            >
+                              {r.passed ? "PASS" : "FAIL"}
+                            </span>
+                          </td>
+                          <td className="px-4 py-2 font-mono text-zinc-600">{r.detail}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+
+                {scoreRuns.length > 1 && (
+                  <div className="rounded-md border border-zinc-200 bg-white p-4 text-xs">
+                    <div className="mb-2 font-semibold text-zinc-900">Past Run Trend</div>
+                    <div className="space-y-1.5">
+                      {scoreRuns.slice(0, 10).map((run) => (
+                        <div
+                          key={run.id}
+                          className="flex items-center justify-between border-b border-zinc-100 pb-1 last:border-0"
+                        >
+                          <span className="font-mono text-zinc-500">
+                            {new Date(run.ranAt).toLocaleString()} (by {run.triggeredBy})
+                          </span>
+                          <span className="font-mono font-semibold text-zinc-900">
+                            {run.score}/100 ({run.passedTests}/{run.totalTests})
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </>
+            )}
           </section>
         )}
       </main>

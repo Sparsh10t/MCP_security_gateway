@@ -23,12 +23,21 @@ import { createGatewayServerFactory } from "./mcp/gatewayServer.js";
 import { expressMcpHandler } from "./mcp/httpAdapter.js";
 import { UpstreamManager } from "./mcp/upstreamManager.js";
 import { createAuthMiddleware } from "./middleware/authMiddleware.js";
+import { SecurityScoreHarness } from "./harness/attackHarness.js";
+import { ApprovalManager } from "./approval/approvalManager.js";
 import { PolicyEngine } from "./policy/evaluator.js";
+import { ArgumentPolicyEngine, loadArgumentPolicyFile } from "./policy/argumentPolicy.js";
 import { loadPolicyFile } from "./policy/loader.js";
+import { ToolPinningManager } from "./pinning/toolPinning.js";
 import { InMemoryRateLimiter } from "./ratelimit/tokenBucket.js";
+import { loadChainConfigFile, MultiTurnChainAnalyzer } from "./risk/chainAnalyzer.js";
+import { createApprovalsRouter } from "./routes/approvals.js";
 import { createAuditRouter } from "./routes/audit.js";
 import { createHealthRouter } from "./routes/health.js";
+import { createPinningRouter } from "./routes/pinning.js";
 import { createPolicyRouter } from "./routes/policy.js";
+import { createSecurityScoreRouter } from "./routes/securityScore.js";
+import { createSessionsRouter } from "./routes/sessions.js";
 import {
   closePostgres,
   getPostgresPool,
@@ -55,17 +64,70 @@ async function bootstrap() {
   await recordPolicyVersion(String(loadedPolicy.document.version), loadedPolicy.sha256, loadedPolicy.source);
   console.log(`[policy] loaded v${loadedPolicy.document.version} (${loadedPolicy.resolvedRoles.size} roles, sha256=${loadedPolicy.sha256.slice(0, 12)})`);
 
+  // Initialize Argument-Level Policy (Feature 3)
+  let argPolicyRules = loadedPolicy.document.argument_policies ?? [];
+  let argPolicyDryRun = env.ARG_POLICY_DRY_RUN;
+  if (env.ARG_POLICY_PATH) {
+    const argDoc = await loadArgumentPolicyFile(env.ARG_POLICY_PATH);
+    argPolicyRules = [...argPolicyRules, ...argDoc.rules];
+    argPolicyDryRun = argPolicyDryRun || argDoc.dry_run;
+  }
+  const argumentPolicyEngine = new ArgumentPolicyEngine({
+    enabled: env.ARG_POLICY_ENABLED,
+    dryRun: argPolicyDryRun,
+    rules: argPolicyRules,
+  });
+
+  // Initialize Multi-Turn Chain Analysis (Feature 2)
+  const chainConfig = env.CHAIN_RULES_PATH
+    ? await loadChainConfigFile(env.CHAIN_RULES_PATH)
+    : undefined;
+  const chainAnalyzer = new MultiTurnChainAnalyzer({
+    enabled: env.CHAIN_ANALYSIS_ENABLED,
+    ...(chainConfig ? { config: chainConfig } : {}),
+  });
+
+  // Initialize Human-in-the-Loop Approval (Feature 4)
+  const approvalManager = new ApprovalManager(
+    {
+      enabled: env.APPROVAL_ENABLED,
+      defaultTimeoutMs: env.APPROVAL_TIMEOUT_MS,
+    },
+    auditLogger
+  );
+  await approvalManager.loadFromPostgres();
+
+  // Initialize Tool Definition Pinning (Feature 1)
+  const pinningManager = new ToolPinningManager(
+    {
+      enabled: env.TOOL_PINNING_ENABLED,
+      mode: env.TOOL_PINNING_MODE,
+      useGemini: Boolean(env.GEMINI_API_KEY),
+    },
+    auditLogger
+  );
+  await pinningManager.loadFromPostgres();
+
+  // Initialize Security Score Harness (Feature 5)
+  const securityHarness = new SecurityScoreHarness();
+  await securityHarness.loadHistoryFromPostgres();
+
   // Connect to upstream MCP servers
   const upstreamConfigs = await loadUpstreamConfigs(env.UPSTREAM_CONFIG_PATH);
   await syncUpstreamServers(upstreamConfigs);
-  const upstreamManager = new UpstreamManager();
+  const upstreamManager = new UpstreamManager(pinningManager);
   await upstreamManager.initialize(upstreamConfigs);
 
   // Default 60 req/min; individual tools can override this in policy
   const rateLimiter = new InMemoryRateLimiter(60);
 
   const mcpHandler = createMcpHandler(
-    createGatewayServerFactory(upstreamManager, policyEngine, auditLogger, rateLimiter),
+    createGatewayServerFactory(upstreamManager, policyEngine, auditLogger, rateLimiter, {
+      pinningManager,
+      argumentPolicyEngine,
+      approvalManager,
+      chainAnalyzer,
+    }),
     { onerror: (err) => console.error("[mcp-handler] error:", err) }
   );
 
@@ -89,6 +151,10 @@ async function bootstrap() {
   app.use(createHealthRouter(upstreamManager));
   app.use(createPolicyRouter(policyEngine, upstreamManager));
   app.use(createAuditRouter(auditLogger));
+  app.use(createPinningRouter(pinningManager, upstreamManager));
+  app.use(createApprovalsRouter(approvalManager));
+  app.use(createSessionsRouter(chainAnalyzer));
+  app.use(createSecurityScoreRouter(securityHarness, policyEngine));
 
   const httpServer = app.listen(env.PORT, () => {
     console.log(`MCP Security Gateway listening on http://localhost:${env.PORT} (MCP endpoint: /mcp, AuthN+RBAC+Audit: enabled)`);

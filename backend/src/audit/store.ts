@@ -16,6 +16,7 @@ import type {
   AuditFinding,
   AuditQueryFilter,
 } from "./types.js";
+import type { CallTrustScore } from "../risk/trustScore.js";
 
 export interface AuditStore {
   getLatestHash(): Promise<string>;
@@ -39,6 +40,7 @@ interface PgAuditRow {
   reason_code: string;
   findings: AuditFinding[];
   latency_ms: number;
+  trust_score?: CallTrustScore | null;
   prev_hash: string;
   hash: string;
 }
@@ -58,6 +60,7 @@ function mapPgRow(row: PgAuditRow): AuditEventRecord {
     reasonCode: row.reason_code,
     findings: row.findings ?? [],
     latencyMs: row.latency_ms,
+    ...(row.trust_score ? { trustScore: row.trust_score } : {}),
     prevHash: row.prev_hash,
     hash: row.hash,
   };
@@ -80,10 +83,10 @@ export class PostgresAuditStore implements AuditStore {
     await this.pool.query(
       `INSERT INTO audit_events (
         id, ts, trace_id, user_id, roles, tool, args_redacted, args_hash,
-        decision, reason_code, findings, latency_ms, prev_hash, hash
+        decision, reason_code, findings, latency_ms, trust_score, prev_hash, hash
       ) VALUES (
         $1, $2, $3, $4, $5, $6, $7::jsonb, $8,
-        $9, $10, $11::jsonb, $12, $13, $14
+        $9, $10, $11::jsonb, $12, $13::jsonb, $14, $15
       )`,
       [
         record.id,
@@ -98,6 +101,7 @@ export class PostgresAuditStore implements AuditStore {
         record.reasonCode,
         JSON.stringify(record.findings),
         record.latencyMs,
+        record.trustScore ? JSON.stringify(record.trustScore) : null,
         record.prevHash,
         record.hash,
       ]
@@ -142,7 +146,7 @@ export class PostgresAuditStore implements AuditStore {
 
     const rowsRes = await this.pool.query<PgAuditRow>(
       `SELECT seq, id, ts, trace_id, user_id, roles, tool, args_redacted, args_hash,
-              decision, reason_code, findings, latency_ms, prev_hash, hash
+              decision, reason_code, findings, latency_ms, trust_score, prev_hash, hash
        FROM audit_events
        ${whereClause}
        ORDER BY seq DESC
@@ -159,7 +163,7 @@ export class PostgresAuditStore implements AuditStore {
   async getAllChronological(): Promise<AuditEventRecord[]> {
     const res = await this.pool.query<PgAuditRow>(
       `SELECT seq, id, ts, trace_id, user_id, roles, tool, args_redacted, args_hash,
-              decision, reason_code, findings, latency_ms, prev_hash, hash
+              decision, reason_code, findings, latency_ms, trust_score, prev_hash, hash
        FROM audit_events
        ORDER BY seq ASC`
     );

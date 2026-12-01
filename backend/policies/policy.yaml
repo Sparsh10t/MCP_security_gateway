@@ -16,6 +16,8 @@ roles:
         constraints:
           project:
             in: ["SUP"]
+      - tool: fs.read_file
+      - tool: fs.list_dir
 
   dev-agent:
     inherits: [support-agent]
@@ -36,12 +38,17 @@ roles:
             matches: "^(SUP|PAY)-[0-9]+$"
           body:
             max_length: 500
+      - tool: github.get_repo
+      - tool: github.create_issue
+        rate:
+          per_minute: 10
 
   admin-agent:
     allow:
       - tool: "*"
     require_approval:
       - tool: jira.delete_issue
+      - tool: github.delete_repo
 
 response_filters:
   default:
@@ -50,3 +57,15 @@ response_filters:
     injection: block
   jira.*:
     injection: block
+
+argument_policies:
+  - id: safe-workspace-paths
+    tool: fs.read_file
+    roles: ["support-agent", "dev-agent"]
+    args:
+      path:
+        path:
+          allowed_prefixes: ["/workspace/docs/", "/tmp/public/"]
+          denied_prefixes: ["/workspace/docs/secrets/"]
+          block_traversal: true
+          block_symlinks: true

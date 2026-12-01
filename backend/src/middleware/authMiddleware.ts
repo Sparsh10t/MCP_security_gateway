@@ -83,3 +83,30 @@ export function createAuthMiddleware(auditLogger?: AuditLogger): RequestHandler 
 }
 
 export const requireJwtAuth = createAuthMiddleware();
+
+export function isAdminIdentity(identity?: Identity): boolean {
+  if (!identity) return false;
+  return identity.roles.includes("admin-agent") || identity.roles.includes("admin");
+}
+
+export const requireAdminAuth: RequestHandler = (
+  req: AuthenticatedRequest,
+  res: Response,
+  next: NextFunction
+): void => {
+  requireJwtAuth(req, res, (err?: unknown) => {
+    if (err) {
+      next(err);
+      return;
+    }
+    if (!isAdminIdentity(req.identity)) {
+      res.status(403).json({
+        error: "forbidden",
+        code: "ADMIN_ROLE_REQUIRED",
+        message: "Admin role (admin-agent or admin) is required for this endpoint",
+      });
+      return;
+    }
+    next();
+  });
+};

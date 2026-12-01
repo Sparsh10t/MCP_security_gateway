@@ -3,6 +3,7 @@ import fs from "node:fs/promises";
 import path from "node:path";
 import { load as loadYaml } from "js-yaml";
 import * as z from "zod/v4";
+import { argumentPolicyRuleSchema } from "./argumentPolicy.js";
 import type {
   AllowRule,
   LoadedPolicy,
@@ -72,6 +73,7 @@ const policyDocumentSchema = z.object({
     .default({ effect: "deny" }),
   roles: z.record(z.string(), roleDefinitionSchema),
   response_filters: z.record(z.string(), responseFilterRuleSchema).optional(),
+  argument_policies: z.array(argumentPolicyRuleSchema).optional(),
 });
 
 function resolveRole(

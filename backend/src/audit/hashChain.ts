@@ -51,6 +51,7 @@ export function toCanonicalPayload(event: AuditEventPayload): AuditEventPayload 
     reasonCode: event.reasonCode,
     findings: event.findings,
     latencyMs: event.latencyMs,
+    ...(event.trustScore !== undefined ? { trustScore: event.trustScore } : {}),
   };
 }
 

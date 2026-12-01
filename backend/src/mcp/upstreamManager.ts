@@ -19,6 +19,7 @@ import {
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { env } from "../config/env.js";
 import type { UpstreamServerConfig } from "../config/upstreams.js";
+import type { ToolPinningManager } from "../pinning/toolPinning.js";
 
 export interface RegisteredToolEntry {
   namespacedName: string; // e.g. "demo.greet"
@@ -49,6 +50,15 @@ interface UpstreamConnection {
 export class UpstreamManager {
   private readonly connections = new Map<string, UpstreamConnection>();
   private readonly toolRegistry = new Map<string, RegisteredToolEntry>();
+  private pinningManager: ToolPinningManager | undefined;
+
+  constructor(pinningManager?: ToolPinningManager) {
+    this.pinningManager = pinningManager;
+  }
+
+  setPinningManager(pinningManager: ToolPinningManager): void {
+    this.pinningManager = pinningManager;
+  }
 
   async initialize(configs: UpstreamServerConfig[]): Promise<void> {
     await this.closeAll();
@@ -71,6 +81,10 @@ export class UpstreamManager {
       const transport = this.createTransport(config);
       await client.connect(transport);
       const result = await client.listTools();
+
+      if (this.pinningManager) {
+        await this.pinningManager.evaluateUpstreamTools(config.name, result.tools, false);
+      }
 
       this.connections.set(config.name, { config, client, connected: true, tools: result.tools });
       console.log(`[upstream:${config.name}] connected (${config.transport}) - ${result.tools.length} tools`);
@@ -129,6 +143,22 @@ export class UpstreamManager {
 
   listTools(): Tool[] {
     return Array.from(this.toolRegistry.values()).map((e) => e.tool);
+  }
+
+  async refreshAllTools(): Promise<void> {
+    for (const [name, conn] of this.connections.entries()) {
+      if (!conn.connected || !conn.client) continue;
+      try {
+        const result = await conn.client.listTools();
+        conn.tools = result.tools;
+        if (this.pinningManager) {
+          await this.pinningManager.evaluateUpstreamTools(name, result.tools, false);
+        }
+      } catch (err) {
+        console.error(`[upstream:${name}] refresh failed:`, err instanceof Error ? err.message : String(err));
+      }
+    }
+    await this.rebuildToolRegistry();
   }
 
   getToolEntry(namespacedName: string): RegisteredToolEntry | undefined {

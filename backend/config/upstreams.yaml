@@ -1,3 +1,30 @@
+# ==============================================================================
+# MCP Sentinel — Upstream MCP Servers Configuration
+# ==============================================================================
+# To add ANY real-life MCP server in the future, just append a new entry below
+# and restart the gateway — no TypeScript code changes needed!
+#
+# Supported transports:
+#   1. stdio — launches a local/npx MCP server process:
+#        - name: my-real-server
+#          transport: stdio
+#          command: npx
+#          args: ["-y", "@modelcontextprotocol/server-github"]
+#          env:
+#            GITHUB_PERSONAL_ACCESS_TOKEN: "${GITHUB_TOKEN}"
+#          riskTier: high    # low | medium | high | critical
+#          enabled: true
+#
+#   2. http — connects to a remote Streamable HTTP MCP server:
+#        - name: remote-slack
+#          transport: http
+#          url: https://mcp.example.com/mcp
+#          headers:
+#            Authorization: "Bearer ${SLACK_MCP_TOKEN}"
+#          riskTier: high
+#          enabled: true
+# ==============================================================================
+
 upstreams:
   - name: demo
     transport: stdio
@@ -15,4 +42,22 @@ upstreams:
       - tsx
       - src/mcp/jiraDemoServer.ts
     riskTier: medium
+    enabled: true
+
+  - name: github
+    transport: stdio
+    command: npx
+    args:
+      - tsx
+      - src/mcp/githubDemoServer.ts
+    riskTier: high
+    enabled: true
+
+  - name: fs
+    transport: stdio
+    command: npx
+    args:
+      - tsx
+      - src/mcp/fsDemoServer.ts
+    riskTier: high
     enabled: true
