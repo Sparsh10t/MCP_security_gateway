@@ -54,6 +54,9 @@ const envSchema = z.object({
     .optional()
     .transform((v) => v !== "false"),
   CHAIN_RULES_PATH: z.string().optional(),
+  CORS_ORIGIN: z
+    .string()
+    .default("http://localhost:5173,https://mcp-security-gateway.vercel.app"),
 });
 
 export const env = envSchema.parse(process.env);

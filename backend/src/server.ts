@@ -48,7 +48,15 @@ import {
 
 async function bootstrap() {
   const app = express();
-  app.use(cors()); // allows the React dashboard (port 5173) to call this API (port 5000)
+  const allowedOrigins = env.CORS_ORIGIN.split(",")
+    .map((o) => o.trim())
+    .filter(Boolean);
+  app.use(
+    cors({
+      origin: allowedOrigins.includes("*") ? true : allowedOrigins,
+      credentials: true,
+    })
+  ); // allows local React dashboard (5173) and deployed Vercel dashboard to call this API
 
   // Try postgres first, fall back to a plain log file
   const pgConnected = await initPostgres();

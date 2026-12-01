@@ -189,7 +189,15 @@ const DECISION_STYLE: Record<string, string> = {
   upstream_error: "bg-zinc-100 text-zinc-700 border-zinc-300",
 };
 
+const ENV_API_BASE = (
+  (import.meta as { env?: { VITE_API_URL?: string } }).env?.VITE_API_URL ?? ""
+).replace(/\/$/, "");
+
 export default function App() {
+  const [gatewayUrl, setGatewayUrl] = useState<string>(
+    () => localStorage.getItem("mcp_gateway_api_url") ?? ENV_API_BASE
+  );
+  const [gatewayUrlInput, setGatewayUrlInput] = useState(gatewayUrl);
   const [token, setToken] = useState<string>(
     () => localStorage.getItem("mcp_gateway_jwt") ?? ""
   );
@@ -224,11 +232,19 @@ export default function App() {
     return headers;
   }, [token]);
 
+  const apiUrl = useCallback(
+    (path: string) => {
+      const base = gatewayUrl.trim().replace(/\/$/, "");
+      return base ? `${base}${path}` : path;
+    },
+    [gatewayUrl]
+  );
+
   const fetchPublic = useCallback(async () => {
     try {
       const [hRes, uRes] = await Promise.all([
-        fetch("/health"),
-        fetch("/api/upstreams"),
+        fetch(apiUrl("/health")),
+        fetch(apiUrl("/api/upstreams")),
       ]);
       if (hRes.ok) setHealth((await hRes.json()) as HealthResponse);
       if (uRes.ok) {
@@ -238,7 +254,7 @@ export default function App() {
     } catch {
       // Gateway might still be starting
     }
-  }, []);
+  }, [apiUrl]);
 
   const fetchProtected = useCallback(async () => {
     if (!token) return;
@@ -250,13 +266,13 @@ export default function App() {
 
     try {
       const [auditRes, statsRes, policyRes, pinRes, sessRes, apprRes, scoreRes] = await Promise.all([
-        fetch(`/api/audit?${params.toString()}`, { headers: authHeaders }),
-        fetch("/api/audit/stats", { headers: authHeaders }),
-        fetch("/api/policy", { headers: authHeaders }),
-        fetch("/api/pinned-tools", { headers: authHeaders }),
-        fetch("/api/sessions/risk", { headers: authHeaders }),
-        fetch("/api/approvals", { headers: authHeaders }),
-        fetch("/api/security-score/history", { headers: authHeaders }),
+        fetch(apiUrl(`/api/audit?${params.toString()}`), { headers: authHeaders }),
+        fetch(apiUrl("/api/audit/stats"), { headers: authHeaders }),
+        fetch(apiUrl("/api/policy"), { headers: authHeaders }),
+        fetch(apiUrl("/api/pinned-tools"), { headers: authHeaders }),
+        fetch(apiUrl("/api/sessions/risk"), { headers: authHeaders }),
+        fetch(apiUrl("/api/approvals"), { headers: authHeaders }),
+        fetch(apiUrl("/api/security-score/history"), { headers: authHeaders }),
       ]);
 
       if (auditRes.status === 401) {
@@ -290,7 +306,7 @@ export default function App() {
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to reach gateway");
     }
-  }, [token, authHeaders, decisionFilter, toolFilter, userFilter]);
+  }, [token, authHeaders, decisionFilter, toolFilter, userFilter, apiUrl]);
 
   useEffect(() => {
     void fetchPublic();
@@ -307,6 +323,10 @@ export default function App() {
   }, [autoRefresh, token, fetchPublic, fetchProtected]);
 
   const handleSaveToken = () => {
+    const trimmedUrl = gatewayUrlInput.trim().replace(/\/$/, "");
+    localStorage.setItem("mcp_gateway_api_url", trimmedUrl);
+    setGatewayUrl(trimmedUrl);
+
     const trimmed = tokenInput.trim();
     localStorage.setItem("mcp_gateway_jwt", trimmed);
     setToken(trimmed);
@@ -314,14 +334,14 @@ export default function App() {
 
   const handleVerifyChain = async () => {
     if (!token) return;
-    const res = await fetch("/api/audit/verify", { headers: authHeaders });
+    const res = await fetch(apiUrl("/api/audit/verify"), { headers: authHeaders });
     const data = (await res.json()) as VerifyResponse;
     setVerification(data);
   };
 
   const handleExport = async (format: "csv" | "json") => {
     if (!token) return;
-    const res = await fetch(`/api/audit/export?format=${format}`, {
+    const res = await fetch(apiUrl(`/api/audit/export?format=${format}`), {
       headers: authHeaders,
     });
     const blob = await res.blob();
@@ -335,7 +355,7 @@ export default function App() {
 
   const handlePinAction = async (name: string, action: "approve" | "revoke") => {
     if (!token) return;
-    const res = await fetch(`/api/pinned-tools/${encodeURIComponent(name)}/${action}`, {
+    const res = await fetch(apiUrl(`/api/pinned-tools/${encodeURIComponent(name)}/${action}`), {
       method: "POST",
       headers: authHeaders,
     });
@@ -349,13 +369,13 @@ export default function App() {
 
   const handleRefreshPins = async () => {
     if (!token) return;
-    await fetch("/api/pinned-tools/refresh", { method: "POST", headers: authHeaders });
+    await fetch(apiUrl("/api/pinned-tools/refresh"), { method: "POST", headers: authHeaders });
     void fetchProtected();
   };
 
   const handleApprovalDecision = async (id: string, action: "approve" | "deny") => {
     if (!token) return;
-    const res = await fetch(`/api/approvals/${id}/${action}`, {
+    const res = await fetch(apiUrl(`/api/approvals/${id}/${action}`), {
       method: "POST",
       headers: { ...authHeaders, "Content-Type": "application/json" },
       body: JSON.stringify({ comment: approvalComment[id] ?? undefined }),
@@ -370,7 +390,7 @@ export default function App() {
 
   const handleResetSession = async (sessionId: string) => {
     if (!token) return;
-    await fetch(`/api/sessions/${encodeURIComponent(sessionId)}/reset`, {
+    await fetch(apiUrl(`/api/sessions/${encodeURIComponent(sessionId)}/reset`), {
       method: "POST",
       headers: authHeaders,
     });
@@ -381,7 +401,7 @@ export default function App() {
     if (!token) return;
     setRunningScore(true);
     try {
-      const res = await fetch("/api/security-score/run", {
+      const res = await fetch(apiUrl("/api/security-score/run"), {
         method: "POST",
         headers: authHeaders,
       });
@@ -494,6 +514,13 @@ export default function App() {
         {/* Connection / Auth Strip */}
         <section className="rounded-md border border-zinc-200 bg-white px-4 py-3">
           <div className="flex flex-wrap items-center gap-2.5">
+            <input
+              type="url"
+              value={gatewayUrlInput}
+              onChange={(e) => setGatewayUrlInput(e.target.value)}
+              placeholder="Gateway URL (blank = local proxy, or e.g. http://localhost:5000)"
+              className="w-60 rounded border border-zinc-300 bg-zinc-50 px-2.5 py-1.5 font-mono text-xs text-zinc-900 placeholder:font-sans placeholder:text-zinc-400 focus:border-zinc-900 focus:bg-white focus:outline-none"
+            />
             <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-600">
               <KeyRound className="h-3.5 w-3.5 text-zinc-400" />
               <span>Bearer Token</span>

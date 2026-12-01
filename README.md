@@ -2,6 +2,8 @@
 
 A zero-trust reverse-proxy security gateway for Model Context Protocol (MCP) tool traffic built with **TypeScript, Express 5, `@modelcontextprotocol/server`, PostgreSQL, Gemini AI, and React + Tailwind CSS**.
 
+- **Live Dashboard:** https://mcp-security-gateway.vercel.app/
+
 ## Implemented Capabilities
 - **Streamable HTTP MCP Proxy (`/mcp`)**: Connects to multiple upstream MCP servers (`stdio` or `http`), namespaces tools (`<server>.<tool>`), and proxies `tools/list` and `tools/call`.
 - **JWT Authentication**: Validates Bearer JWTs (`exp`, `iss`, `aud`, `sub`) and maps user identity & roles.
