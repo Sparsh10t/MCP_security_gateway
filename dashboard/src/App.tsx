@@ -1,15 +1,10 @@
 import { Fragment, useCallback, useEffect, useMemo, useState } from "react";
 import {
-  Activity,
-  AlertTriangle,
-  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
   Download,
-  FileCode2,
   KeyRound,
   RefreshCw,
-  Server,
-  Shield,
-  ShieldAlert,
   ShieldCheck,
 } from "lucide-react";
 
@@ -77,7 +72,11 @@ interface PolicySummary {
   roles: string[];
   roleDetails?: Array<{
     name: string;
-    allow: Array<{ tool: string; constraints?: Record<string, unknown>; rate?: { per_minute?: number } }>;
+    allow: Array<{
+      tool: string;
+      constraints?: Record<string, unknown>;
+      rate?: { per_minute?: number };
+    }>;
     requireApproval: string[];
   }>;
   responseFilters?: Record<string, Record<string, string>>;
@@ -92,15 +91,15 @@ interface VerifyResponse {
 
 type TabKey = "audit" | "policy" | "upstreams";
 
-const DECISION_BADGE: Record<string, string> = {
-  allow: "bg-emerald-500/15 text-emerald-300 border-emerald-500/30",
-  allow_redacted: "bg-amber-500/15 text-amber-300 border-amber-500/30",
-  deny: "bg-rose-500/15 text-rose-300 border-rose-500/30",
-  blocked: "bg-rose-600/20 text-rose-200 border-rose-500/40",
-  rate_limited: "bg-orange-500/15 text-orange-300 border-orange-500/30",
-  auth_failed: "bg-red-500/15 text-red-300 border-red-500/30",
-  require_approval: "bg-purple-500/15 text-purple-300 border-purple-500/30",
-  upstream_error: "bg-slate-500/20 text-slate-300 border-slate-500/30",
+const DECISION_STYLE: Record<string, string> = {
+  allow: "bg-emerald-50 text-emerald-700 border-emerald-200",
+  allow_redacted: "bg-amber-50 text-amber-800 border-amber-200",
+  deny: "bg-rose-50 text-rose-700 border-rose-200",
+  blocked: "bg-rose-100 text-rose-800 border-rose-300",
+  rate_limited: "bg-orange-50 text-orange-700 border-orange-200",
+  auth_failed: "bg-red-50 text-red-700 border-red-200",
+  require_approval: "bg-violet-50 text-violet-700 border-violet-200",
+  upstream_error: "bg-zinc-100 text-zinc-700 border-zinc-300",
 };
 
 export default function App() {
@@ -142,7 +141,7 @@ export default function App() {
         setUpstreams(uData.upstreams);
       }
     } catch {
-      // Gateway might be starting
+      // Gateway might still be starting
     }
   }, []);
 
@@ -218,182 +217,181 @@ export default function App() {
     URL.revokeObjectURL(url);
   };
 
+  const allowedCount =
+    (stats?.byDecision["allow"] ?? 0) +
+    (stats?.byDecision["allow_redacted"] ?? 0);
+
   const blockedCount =
     (stats?.byDecision["deny"] ?? 0) +
     (stats?.byDecision["blocked"] ?? 0) +
     (stats?.byDecision["rate_limited"] ?? 0) +
     (stats?.byDecision["auth_failed"] ?? 0);
 
+  const pgOk = health?.infra.postgres === "connected";
+
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100">
-      <header className="border-b border-slate-800 bg-slate-900/70 backdrop-blur">
-        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-6 py-4">
-          <div className="flex items-center gap-3">
-            <div className="flex h-10 w-10 items-center justify-center rounded-lg bg-emerald-500/15 text-emerald-400">
-              <Shield className="h-6 w-6" />
+    <div className="min-h-screen bg-[#f6f7f9] text-zinc-900">
+      {/* Top Bar */}
+      <header className="border-b border-zinc-200 bg-white">
+        <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4 px-5">
+          <div className="flex items-center gap-8">
+            <div className="flex items-center gap-2.5 py-3">
+              <div className="flex h-7 w-7 items-center justify-center rounded bg-zinc-900 text-xs font-bold text-white">
+                MS
+              </div>
+              <div className="leading-tight">
+                <span className="text-sm font-semibold tracking-tight text-zinc-900">
+                  MCP Sentinel
+                </span>
+                <span className="ml-2 hidden text-xs text-zinc-400 sm:inline">
+                  Security Gateway
+                </span>
+              </div>
             </div>
-            <div>
-              <h1 className="text-lg font-semibold tracking-tight">MCP Sentinel</h1>
-              <p className="text-xs text-slate-400">
-                Enterprise RBAC MCP Gateway & Audit Console
-              </p>
-            </div>
+
+            <nav className="flex items-center gap-1 self-stretch">
+              {(
+                [
+                  ["audit", "Audit Log"],
+                  ["policy", "RBAC Policy"],
+                  ["upstreams", "Upstreams"],
+                ] as const
+              ).map(([key, label]) => (
+                <button
+                  key={key}
+                  onClick={() => setTab(key)}
+                  className={`border-b-2 px-3 py-3.5 text-sm font-medium transition-colors ${tab === key
+                    ? "border-zinc-900 text-zinc-900"
+                    : "border-transparent text-zinc-500 hover:text-zinc-800"
+                    }`}
+                >
+                  {label}
+                </button>
+              ))}
+            </nav>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3 text-xs">
-            <span className="rounded-full border border-slate-700 bg-slate-800 px-3 py-1">
-              Upstreams: {health?.upstreams.connected ?? 0}/{health?.upstreams.total ?? 0}
+          <div className="flex flex-wrap items-center gap-4 py-2 text-xs text-zinc-600">
+            <span className="flex items-center gap-1.5">
+              <span
+                className={`h-2 w-2 rounded-full ${(health?.upstreams.connected ?? 0) > 0
+                  ? "bg-emerald-500"
+                  : "bg-zinc-400"
+                  }`}
+              />
+              Upstreams: <strong className="font-medium text-zinc-900">{health?.upstreams.connected ?? 0}/{health?.upstreams.total ?? 0}</strong>
             </span>
-            <span className="rounded-full border border-slate-700 bg-slate-800 px-3 py-1">
-              Tools: {health?.upstreams.tools ?? 0}
+            <span className="text-zinc-300">|</span>
+            <span>
+              Tools: <strong className="font-medium text-zinc-900">{health?.upstreams.tools ?? 0}</strong>
             </span>
-            <span
-              className={`rounded-full border px-3 py-1 ${health?.infra.postgres === "connected"
-                ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-300"
-                : "border-amber-500/40 bg-amber-500/10 text-amber-300"
-                }`}
-            >
-              Postgres: {health?.infra.postgres ?? "unknown"}
+            <span className="text-zinc-300">|</span>
+            <span className="flex items-center gap-1.5">
+              <span
+                className={`h-2 w-2 rounded-full ${pgOk ? "bg-emerald-500" : "bg-amber-500"
+                  }`}
+              />
+              Postgres: <strong className="font-medium text-zinc-900">{health?.infra.postgres ?? "unknown"}</strong>
             </span>
           </div>
         </div>
       </header>
 
-      <main className="mx-auto max-w-7xl space-y-6 px-6 py-6">
-        {/* Auth Bar */}
-        <section className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-          <div className="flex flex-wrap items-center gap-3">
-            <KeyRound className="h-4 w-4 text-slate-400" />
+      <main className="mx-auto max-w-7xl space-y-5 px-5 py-5">
+        {/* Connection / Auth Strip */}
+        <section className="rounded-md border border-zinc-200 bg-white px-4 py-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-600">
+              <KeyRound className="h-3.5 w-3.5 text-zinc-400" />
+              <span>Bearer Token</span>
+            </div>
             <input
               type="password"
               value={tokenInput}
               onChange={(e) => setTokenInput(e.target.value)}
-              placeholder="Paste Bearer JWT (run: npm run auth:token -- --user carol --role admin-agent)"
-              className="min-w-[280px] flex-1 rounded-lg border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-slate-100 placeholder:text-slate-500 focus:border-emerald-500 focus:outline-none"
+              placeholder="Paste JWT (npm run auth:token -- --user aarav --role admin-agent)"
+              className="min-w-[260px] flex-1 rounded border border-zinc-300 bg-zinc-50 px-2.5 py-1.5 font-mono text-xs text-zinc-900 placeholder:font-sans placeholder:text-zinc-400 focus:border-zinc-900 focus:bg-white focus:outline-none"
             />
             <button
               onClick={handleSaveToken}
-              className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white hover:bg-emerald-500"
+              className="rounded bg-zinc-900 px-3.5 py-1.5 text-xs font-medium text-white hover:bg-zinc-800"
             >
               Connect
             </button>
             <button
               onClick={() => void fetchProtected()}
-              className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-2 text-sm hover:bg-slate-700"
+              className="flex items-center gap-1.5 rounded border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50"
             >
-              <RefreshCw className="h-4 w-4" /> Refresh
+              <RefreshCw className="h-3.5 w-3.5" /> Refresh
             </button>
-            <label className="flex items-center gap-2 text-xs text-slate-400">
+            <label className="ml-auto flex cursor-pointer items-center gap-1.5 text-xs text-zinc-600">
               <input
                 type="checkbox"
                 checked={autoRefresh}
                 onChange={(e) => setAutoRefresh(e.target.checked)}
-                className="accent-emerald-500"
+                className="accent-zinc-900"
               />
               Auto-refresh (5s)
             </label>
           </div>
           {errorMsg && (
-            <p className="mt-2 text-xs text-rose-400">{errorMsg}</p>
+            <p className="mt-2 text-xs font-medium text-rose-600">{errorMsg}</p>
           )}
         </section>
 
-        {/* KPI Cards */}
-        <section className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-            <div className="flex items-center justify-between text-xs text-slate-400">
-              <span>Total Audit Events</span>
-              <Activity className="h-4 w-4 text-sky-400" />
+        {/* Unified Summary Strip */}
+        <section className="grid grid-cols-2 divide-y divide-zinc-200 rounded-md border border-zinc-200 bg-white lg:grid-cols-4 lg:divide-x lg:divide-y-0">
+          <div className="px-4 py-3.5">
+            <div className="text-xs font-medium text-zinc-500">Total Events</div>
+            <div className="mt-1 text-2xl font-semibold tabular-nums text-zinc-900">
+              {stats?.totalEvents ?? 0}
             </div>
-            <p className="mt-2 text-2xl font-bold">{stats?.totalEvents ?? 0}</p>
           </div>
-          <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-            <div className="flex items-center justify-between text-xs text-slate-400">
-              <span>Allowed Calls</span>
-              <CheckCircle2 className="h-4 w-4 text-emerald-400" />
+          <div className="px-4 py-3.5">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-500">
+              <span className="h-2 w-2 rounded-full bg-emerald-500" />
+              Allowed Calls
             </div>
-            <p className="mt-2 text-2xl font-bold text-emerald-400">
-              {(stats?.byDecision["allow"] ?? 0) +
-                (stats?.byDecision["allow_redacted"] ?? 0)}
-            </p>
+            <div className="mt-1 text-2xl font-semibold tabular-nums text-zinc-900">
+              {allowedCount}
+            </div>
           </div>
-          <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-            <div className="flex items-center justify-between text-xs text-slate-400">
-              <span>Blocked / Denied</span>
-              <ShieldAlert className="h-4 w-4 text-rose-400" />
+          <div className="px-4 py-3.5">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-500">
+              <span className="h-2 w-2 rounded-full bg-rose-500" />
+              Blocked / Denied
             </div>
-            <p className="mt-2 text-2xl font-bold text-rose-400">{blockedCount}</p>
+            <div className="mt-1 text-2xl font-semibold tabular-nums text-zinc-900">
+              {blockedCount}
+            </div>
           </div>
-          <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4">
-            <div className="flex items-center justify-between text-xs text-slate-400">
-              <span>Security Findings</span>
-              <AlertTriangle className="h-4 w-4 text-amber-400" />
+          <div className="px-4 py-3.5">
+            <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-500">
+              <span className="h-2 w-2 rounded-full bg-amber-500" />
+              Security Findings
             </div>
-            <p className="mt-2 text-2xl font-bold text-amber-400">
+            <div className="mt-1 text-2xl font-semibold tabular-nums text-zinc-900">
               {stats?.totalFindings ?? 0}
-            </p>
+            </div>
           </div>
         </section>
 
-        {/* Navigation Tabs */}
-        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-800 pb-3">
-          <div className="flex gap-2">
-            {(
-              [
-                ["audit", "Live Decision Feed"],
-                ["policy", "Policy Viewer"],
-                ["upstreams", "Upstreams & Tools"],
-              ] as const
-            ).map(([key, label]) => (
-              <button
-                key={key}
-                onClick={() => setTab(key)}
-                className={`rounded-lg px-4 py-2 text-sm font-medium transition ${tab === key
-                  ? "bg-emerald-500/20 text-emerald-300 border border-emerald-500/40"
-                  : "text-slate-400 hover:bg-slate-800 hover:text-slate-200"
-                  }`}
-              >
-                {label}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <button
-              onClick={() => void handleVerifyChain()}
-              disabled={!token}
-              className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium hover:bg-slate-700 disabled:opacity-40"
-            >
-              <ShieldCheck className="h-4 w-4 text-emerald-400" /> Verify Hash Chain
-            </button>
-            <button
-              onClick={() => void handleExport("csv")}
-              disabled={!token}
-              className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium hover:bg-slate-700 disabled:opacity-40"
-            >
-              <Download className="h-4 w-4" /> CSV
-            </button>
-            <button
-              onClick={() => void handleExport("json")}
-              disabled={!token}
-              className="flex items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-3 py-1.5 text-xs font-medium hover:bg-slate-700 disabled:opacity-40"
-            >
-              <Download className="h-4 w-4" /> JSON
-            </button>
-          </div>
-        </div>
-
+        {/* Chain Verification Banner */}
         {verification && (
           <div
-            className={`rounded-xl border p-4 text-sm ${verification.valid
-              ? "border-emerald-500/40 bg-emerald-500/10 text-emerald-200"
-              : "border-rose-500/40 bg-rose-500/10 text-rose-200"
+            className={`rounded-md border border-l-4 px-4 py-3 text-xs ${verification.valid
+              ? "border-emerald-200 border-l-emerald-600 bg-emerald-50 text-emerald-900"
+              : "border-rose-200 border-l-rose-600 bg-rose-50 text-rose-900"
               }`}
           >
             {verification.valid ? (
               <span>
                 Hash chain <strong>VALID</strong> ({verification.totalEvents} events,
-                headHash: <code className="text-xs">{verification.headHash}</code>)
+                headHash:{" "}
+                <code className="rounded bg-emerald-100 px-1 py-0.5 text-[11px]">
+                  {verification.headHash}
+                </code>
+                )
               </span>
             ) : (
               <span>
@@ -406,52 +404,79 @@ export default function App() {
 
         {/* Tab 1: Audit Feed */}
         {tab === "audit" && (
-          <section className="space-y-4">
-            <div className="flex flex-wrap gap-3">
-              <input
-                value={userFilter}
-                onChange={(e) => setUserFilter(e.target.value)}
-                placeholder="Filter userId..."
-                className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-sm"
-              />
-              <input
-                value={toolFilter}
-                onChange={(e) => setToolFilter(e.target.value)}
-                placeholder="Filter tool (e.g. jira.get_issue)..."
-                className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-sm"
-              />
-              <select
-                value={decisionFilter}
-                onChange={(e) => setDecisionFilter(e.target.value)}
-                className="rounded-lg border border-slate-700 bg-slate-900 px-3 py-1.5 text-sm"
-              >
-                <option value="">All decisions</option>
-                <option value="allow">allow</option>
-                <option value="allow_redacted">allow_redacted</option>
-                <option value="deny">deny</option>
-                <option value="blocked">blocked</option>
-                <option value="rate_limited">rate_limited</option>
-                <option value="auth_failed">auth_failed</option>
-              </select>
+          <section className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  value={userFilter}
+                  onChange={(e) => setUserFilter(e.target.value)}
+                  placeholder="Filter userId..."
+                  className="rounded border border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:outline-none"
+                />
+                <input
+                  value={toolFilter}
+                  onChange={(e) => setToolFilter(e.target.value)}
+                  placeholder="Filter tool (e.g. jira.get_issue)..."
+                  className="rounded border border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-900 placeholder:text-zinc-400 focus:border-zinc-900 focus:outline-none"
+                />
+                <select
+                  value={decisionFilter}
+                  onChange={(e) => setDecisionFilter(e.target.value)}
+                  className="rounded border border-zinc-300 bg-white px-2.5 py-1.5 text-xs text-zinc-900 focus:border-zinc-900 focus:outline-none"
+                >
+                  <option value="">All decisions</option>
+                  <option value="allow">allow</option>
+                  <option value="allow_redacted">allow_redacted</option>
+                  <option value="deny">deny</option>
+                  <option value="blocked">blocked</option>
+                  <option value="rate_limited">rate_limited</option>
+                  <option value="auth_failed">auth_failed</option>
+                </select>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  onClick={() => void handleVerifyChain()}
+                  disabled={!token}
+                  className="flex items-center gap-1.5 rounded border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-40"
+                >
+                  <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+                  Verify Hash Chain
+                </button>
+                <button
+                  onClick={() => void handleExport("csv")}
+                  disabled={!token}
+                  className="flex items-center gap-1.5 rounded border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-40"
+                >
+                  <Download className="h-3.5 w-3.5 text-zinc-500" /> CSV
+                </button>
+                <button
+                  onClick={() => void handleExport("json")}
+                  disabled={!token}
+                  className="flex items-center gap-1.5 rounded border border-zinc-300 bg-white px-3 py-1.5 text-xs font-medium text-zinc-700 hover:bg-zinc-50 disabled:opacity-40"
+                >
+                  <Download className="h-3.5 w-3.5 text-zinc-500" /> JSON
+                </button>
+              </div>
             </div>
 
-            <div className="overflow-x-auto rounded-xl border border-slate-800 bg-slate-900/50">
+            <div className="overflow-x-auto rounded-md border border-zinc-200 bg-white">
               <table className="w-full text-left text-sm">
-                <thead className="border-b border-slate-800 bg-slate-900 text-xs uppercase text-slate-400">
+                <thead className="border-b border-zinc-200 bg-zinc-50 text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
                   <tr>
-                    <th className="px-4 py-3">Time</th>
-                    <th className="px-4 py-3">User / Roles</th>
-                    <th className="px-4 py-3">Tool</th>
-                    <th className="px-4 py-3">Decision</th>
-                    <th className="px-4 py-3">Reason</th>
-                    <th className="px-4 py-3">Findings</th>
-                    <th className="px-4 py-3">Latency</th>
+                    <th className="px-4 py-2.5">Time</th>
+                    <th className="px-4 py-2.5">User / Roles</th>
+                    <th className="px-4 py-2.5">Tool</th>
+                    <th className="px-4 py-2.5">Decision</th>
+                    <th className="px-4 py-2.5">Reason</th>
+                    <th className="px-4 py-2.5">Findings</th>
+                    <th className="px-4 py-2.5 text-right">Latency</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-800/70">
+                <tbody className="divide-y divide-zinc-100">
                   {events.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="px-4 py-8 text-center text-slate-500">
+                      <td colSpan={7} className="px-4 py-10 text-center text-xs text-zinc-500">
                         {token
                           ? "No audit events match your filter."
                           : "Connect with a JWT above to view audit events."}
@@ -468,117 +493,127 @@ export default function App() {
                                 prev === ev.id ? null : ev.id
                               )
                             }
-                            className={`cursor-pointer transition ${isExpanded
-                              ? "bg-slate-800/70"
-                              : "hover:bg-slate-800/50"
+                            className={`cursor-pointer transition-colors ${isExpanded ? "bg-zinc-50" : "hover:bg-zinc-50/70"
                               }`}
                           >
-                            <td className="whitespace-nowrap px-4 py-2.5 text-xs text-slate-400">
-                              <span className="mr-2 inline-block text-[10px] text-slate-500">
-                                {isExpanded ? "▼" : "▶"}
+                            <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs tabular-nums text-zinc-500">
+                              <span className="mr-1.5 inline-flex align-middle text-zinc-400">
+                                {isExpanded ? (
+                                  <ChevronDown className="h-3.5 w-3.5" />
+                                ) : (
+                                  <ChevronRight className="h-3.5 w-3.5" />
+                                )}
                               </span>
                               {new Date(ev.ts).toLocaleTimeString()}
                             </td>
-                            <td className="px-4 py-2.5">
-                              <span className="font-medium">{ev.userId}</span>
-                              <span className="ml-2 text-xs text-slate-400">
+                            <td className="px-4 py-2.5 text-xs">
+                              <span className="font-medium text-zinc-900">
+                                {ev.userId}
+                              </span>
+                              <span className="ml-2 text-zinc-400">
                                 {ev.roles.join(", ")}
                               </span>
                             </td>
-                            <td className="px-4 py-2.5 font-mono text-xs text-sky-300">
+                            <td className="px-4 py-2.5 font-mono text-xs text-zinc-800">
                               {ev.tool}
                             </td>
                             <td className="px-4 py-2.5">
                               <span
-                                className={`rounded-full border px-2.5 py-0.5 text-xs font-medium ${DECISION_BADGE[ev.decision] ??
-                                  "bg-slate-700 text-slate-200 border-slate-600"
+                                className={`inline-block rounded border px-2 py-0.5 text-[11px] font-medium ${DECISION_STYLE[ev.decision] ??
+                                  "border-zinc-200 bg-zinc-100 text-zinc-700"
                                   }`}
                               >
                                 {ev.decision}
                               </span>
                             </td>
-                            <td className="px-4 py-2.5 text-xs text-slate-300">
+                            <td className="px-4 py-2.5 font-mono text-xs text-zinc-600">
                               {ev.reasonCode}
                             </td>
-                            <td className="px-4 py-2.5 text-xs text-amber-300">
+                            <td className="px-4 py-2.5 text-xs text-zinc-700">
                               <div className="flex items-center gap-1.5">
-                                <span>
+                                <span className="tabular-nums font-medium">
                                   {ev.findings.length > 0 ? ev.findings.length : "-"}
                                 </span>
                                 {ev.findings.some((f) => f.analyzer === "gemini") && (
-                                  <span className="rounded bg-indigo-500/20 px-1.5 py-0.5 text-[10px] text-indigo-300 border border-indigo-500/30">
-                                    Gemini
+                                  <span className="rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-medium text-blue-700">
+                                    AI Analysis
                                   </span>
                                 )}
                               </div>
                             </td>
-                            <td className="px-4 py-2.5 text-xs text-slate-400">
+                            <td className="px-4 py-2.5 text-right font-mono text-xs tabular-nums text-zinc-500">
                               {ev.latencyMs}ms
                             </td>
                           </tr>
                           {isExpanded && (
-                            <tr className="bg-slate-900/90">
-                              <td colSpan={7} className="px-4 py-4 text-xs">
-                                <div className="rounded-xl border border-slate-700 bg-slate-900 p-4">
-                                  <div className="mb-2 flex items-center justify-between">
-                                    <strong className="text-sm">
-                                      Event Detail ({ev.id})
-                                    </strong>
+                            <tr className="bg-zinc-50/70">
+                              <td colSpan={7} className="px-4 py-3 text-xs">
+                                <div className="rounded-md border border-zinc-200 bg-white p-4">
+                                  <div className="mb-3 flex items-center justify-between border-b border-zinc-100 pb-2">
+                                    <div className="font-medium text-zinc-900">
+                                      Event Detail{" "}
+                                      <span className="ml-1 font-mono text-[11px] text-zinc-400">
+                                        {ev.id}
+                                      </span>
+                                    </div>
                                     <button
                                       onClick={(e) => {
                                         e.stopPropagation();
                                         setExpandedEventId(null);
                                       }}
-                                      className="rounded border border-slate-700 px-2 py-0.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+                                      className="rounded border border-zinc-300 bg-white px-2 py-0.5 text-xs text-zinc-600 hover:bg-zinc-50 hover:text-zinc-900"
                                     >
                                       Hide
                                     </button>
                                   </div>
+
                                   {ev.findings.length > 0 && (
                                     <div className="mb-3 space-y-2">
-                                      <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                                        Findings &amp; Gemini Analysis
+                                      <div className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500">
+                                        Findings &amp; Analysis
                                       </div>
                                       {ev.findings.map((f, idx) => (
                                         <div
                                           key={`${f.detector}-${idx}`}
-                                          className="space-y-1 rounded-lg border border-slate-800 bg-slate-950 p-3"
+                                          className="space-y-1.5 rounded border border-zinc-200 bg-zinc-50 p-3"
                                         >
                                           <div className="flex flex-wrap items-center gap-2">
-                                            <span className="font-mono font-semibold text-indigo-300">
-                                              {f.analyzer ?? f.detector}
+                                            <span className="font-mono font-semibold text-zinc-900">
+                                              {(f.analyzer ?? f.detector) === "gemini"
+                                                ? "AI Analysis"
+                                                : (f.analyzer ?? f.detector)}
                                             </span>
-                                            <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-slate-300">
+                                            <span className="rounded border border-zinc-200 bg-white px-1.5 py-0.5 text-[11px] text-zinc-700">
                                               action: {f.action}
                                             </span>
                                             {f.analysisStatus && (
-                                              <span className="rounded bg-slate-800 px-2 py-0.5 text-[11px] text-sky-300">
+                                              <span className="rounded border border-zinc-200 bg-white px-1.5 py-0.5 text-[11px] text-zinc-700">
                                                 status: {f.analysisStatus}
                                               </span>
                                             )}
                                             {f.riskLevel && (
-                                              <span className="rounded bg-amber-500/15 px-2 py-0.5 text-[11px] text-amber-300">
+                                              <span className="rounded border border-amber-200 bg-amber-50 px-1.5 py-0.5 text-[11px] font-medium text-amber-800">
                                                 risk: {f.riskLevel}
                                               </span>
                                             )}
                                             {typeof f.confidence === "number" && (
-                                              <span className="text-[11px] text-slate-400">
+                                              <span className="text-[11px] text-zinc-500">
                                                 confidence: {(f.confidence * 100).toFixed(0)}%
                                               </span>
                                             )}
                                             {f.recommendedAction && (
-                                              <span className="text-[11px] text-emerald-300">
+                                              <span className="text-[11px] font-medium text-emerald-700">
                                                 recommended: {f.recommendedAction}
                                               </span>
                                             )}
                                           </div>
                                           {f.reason && (
-                                            <p className="text-slate-300">
+                                            <p className="text-zinc-700">
                                               Reason: {f.reason}
                                             </p>
                                           )}
                                           {f.evidence && f.evidence.length > 0 && (
-                                            <p className="text-rose-300">
+                                            <p className="text-rose-700">
                                               Evidence: {f.evidence.join(" | ")}
                                             </p>
                                           )}
@@ -586,7 +621,8 @@ export default function App() {
                                       ))}
                                     </div>
                                   )}
-                                  <pre className="overflow-x-auto rounded bg-slate-950 p-3 text-slate-300">
+
+                                  <pre className="overflow-x-auto rounded border border-zinc-200 bg-zinc-50 p-3 text-[11px] leading-relaxed text-zinc-800">
                                     {JSON.stringify(ev, null, 2)}
                                   </pre>
                                 </div>
@@ -607,24 +643,30 @@ export default function App() {
         {tab === "policy" && (
           <section className="space-y-4">
             {!policy ? (
-              <p className="text-sm text-slate-400">
+              <div className="rounded-md border border-zinc-200 bg-white p-6 text-xs text-zinc-500">
                 Connect with a JWT to inspect the active RBAC policy.
-              </p>
+              </div>
             ) : (
               <>
-                <div className="rounded-xl border border-slate-800 bg-slate-900/60 p-4 text-sm">
-                  <div className="flex flex-wrap gap-6">
+                <div className="rounded-md border border-zinc-200 bg-white px-4 py-3 text-xs">
+                  <div className="flex flex-wrap items-center gap-6">
                     <div>
-                      <span className="text-slate-400">Version:</span>{" "}
-                      <strong>v{policy.version}</strong>
+                      <span className="text-zinc-500">Version:</span>{" "}
+                      <strong className="font-semibold text-zinc-900">
+                        v{policy.version}
+                      </strong>
                     </div>
                     <div>
-                      <span className="text-slate-400">Default Effect:</span>{" "}
-                      <strong className="text-rose-400">{policy.defaults.effect}</strong>
+                      <span className="text-zinc-500">Default Effect:</span>{" "}
+                      <strong className="font-semibold text-rose-700">
+                        {policy.defaults.effect}
+                      </strong>
                     </div>
                     <div>
-                      <span className="text-slate-400">SHA-256:</span>{" "}
-                      <code className="text-xs text-emerald-300">{policy.sha256}</code>
+                      <span className="text-zinc-500">SHA-256:</span>{" "}
+                      <code className="rounded bg-zinc-100 px-1.5 py-0.5 text-[11px] text-zinc-800">
+                        {policy.sha256}
+                      </code>
                     </div>
                   </div>
                 </div>
@@ -633,27 +675,33 @@ export default function App() {
                   {policy.roleDetails?.map((role) => (
                     <div
                       key={role.name}
-                      className="rounded-xl border border-slate-800 bg-slate-900/60 p-4"
+                      className="rounded-md border border-zinc-200 bg-white p-4"
                     >
-                      <div className="mb-3 flex items-center gap-2">
-                        <FileCode2 className="h-4 w-4 text-emerald-400" />
-                        <h3 className="font-semibold">{role.name}</h3>
+                      <div className="mb-3 flex items-center justify-between border-b border-zinc-100 pb-2">
+                        <h3 className="text-sm font-semibold text-zinc-900">
+                          {role.name}
+                        </h3>
+                        <span className="text-xs text-zinc-400">
+                          {role.allow.length} rules
+                        </span>
                       </div>
                       <ul className="space-y-2 text-xs">
                         {role.allow.map((rule, i) => (
                           <li
                             key={`${role.name}-${rule.tool}-${i}`}
-                            className="rounded-lg border border-slate-800 bg-slate-950 p-2.5"
+                            className="rounded border border-zinc-200 bg-zinc-50 p-2.5"
                           >
-                            <div className="font-mono text-sky-300">{rule.tool}</div>
+                            <div className="font-mono font-medium text-zinc-900">
+                              {rule.tool}
+                            </div>
                             {rule.constraints && (
-                              <div className="mt-1 text-slate-400">
+                              <div className="mt-1 font-mono text-[11px] text-zinc-600">
                                 constraints: {JSON.stringify(rule.constraints)}
                               </div>
                             )}
                             {rule.rate?.per_minute && (
-                              <div className="mt-1 text-amber-300">
-                                rate: {rule.rate.per_minute}/min
+                              <div className="mt-1 text-[11px] font-medium text-amber-700">
+                                rate limit: {rule.rate.per_minute}/min
                               </div>
                             )}
                           </li>
@@ -673,30 +721,33 @@ export default function App() {
             {upstreams.map((u) => (
               <div
                 key={u.name}
-                className="rounded-xl border border-slate-800 bg-slate-900/60 p-4"
+                className="rounded-md border border-zinc-200 bg-white p-4"
               >
-                <div className="flex items-center justify-between">
-                  <div className="flex items-center gap-2">
-                    <Server className="h-4 w-4 text-sky-400" />
-                    <h3 className="font-semibold">{u.name}</h3>
-                  </div>
+                <div className="flex items-center justify-between border-b border-zinc-100 pb-2.5">
+                  <h3 className="text-sm font-semibold text-zinc-900">{u.name}</h3>
                   <span
-                    className={`rounded-full px-2.5 py-0.5 text-xs ${u.connected
-                      ? "bg-emerald-500/15 text-emerald-300"
-                      : "bg-rose-500/15 text-rose-300"
+                    className={`inline-flex items-center gap-1.5 rounded border px-2 py-0.5 text-[11px] font-medium ${u.connected
+                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                      : "border-rose-200 bg-rose-50 text-rose-700"
                       }`}
                   >
+                    <span
+                      className={`h-1.5 w-1.5 rounded-full ${u.connected ? "bg-emerald-500" : "bg-rose-500"
+                        }`}
+                    />
                     {u.connected ? "connected" : "disconnected"}
                   </span>
                 </div>
-                <p className="mt-1 text-xs text-slate-400">
-                  transport: {u.transport} | risk tier: {u.riskTier}
+                <p className="mt-2.5 text-xs text-zinc-500">
+                  Transport: <span className="font-medium text-zinc-800">{u.transport}</span>
+                  {" · "}
+                  Risk tier: <span className="font-medium text-zinc-800">{u.riskTier}</span>
                 </p>
                 <div className="mt-3 flex flex-wrap gap-1.5">
                   {u.tools.map((t) => (
                     <span
                       key={t}
-                      className="rounded border border-slate-700 bg-slate-950 px-2 py-0.5 font-mono text-xs text-slate-300"
+                      className="rounded border border-zinc-200 bg-zinc-50 px-2 py-0.5 font-mono text-xs text-zinc-800"
                     >
                       {t}
                     </span>

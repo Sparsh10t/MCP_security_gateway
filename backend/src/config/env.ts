@@ -23,7 +23,7 @@ const envSchema = z.object({
   JWT_AUDIENCE: z.string().default("mcp-security-gateway"),
   DATABASE_URL: z
     .string()
-    .default("postgresql://mcp:mcp_secret@localhost:5432/mcp_gateway"),
+    .default("postgresql://mcp:mcp_secret@localhost:5433/mcp_gateway"),
   REQUIRE_INFRA: z
     .string()
     .optional()
