@@ -73,6 +73,11 @@ export interface ChainVerificationResult {
   firstInvalid?: {
     index: number;
     id: string;
+    ts?: string;
+    userId?: string;
+    tool?: string;
+    decision?: AuditDecision;
+    reasonCode?: string;
     reason: string;
     expectedHash?: string;
     actualHash?: string;

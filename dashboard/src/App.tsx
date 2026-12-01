@@ -86,7 +86,18 @@ interface VerifyResponse {
   valid: boolean;
   totalEvents: number;
   headHash: string;
-  firstInvalid?: { index: number; id: string; reason: string };
+  firstInvalid?: {
+    index: number;
+    id: string;
+    ts?: string;
+    userId?: string;
+    tool?: string;
+    decision?: string;
+    reasonCode?: string;
+    reason: string;
+    expectedHash?: string;
+    actualHash?: string;
+  };
 }
 
 type TabKey = "audit" | "policy" | "upstreams";
@@ -394,10 +405,84 @@ export default function App() {
                 )
               </span>
             ) : (
-              <span>
-                <strong>TAMPER DETECTED</strong> at index{" "}
-                {verification.firstInvalid?.index}: {verification.firstInvalid?.reason}
-              </span>
+              <div className="space-y-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <strong>TAMPER DETECTED</strong> in Event #
+                    {(verification.firstInvalid?.index ?? 0) + 1} of{" "}
+                    {verification.totalEvents}: {verification.firstInvalid?.reason}
+                  </div>
+                  {verification.firstInvalid?.id && (
+                    <button
+                      onClick={() => {
+                        const targetId = verification.firstInvalid?.id;
+                        if (!targetId) return;
+                        setTab("audit");
+                        setExpandedEventId(targetId);
+                        setTimeout(() => {
+                          document
+                            .getElementById(`event-row-${targetId}`)
+                            ?.scrollIntoView({ behavior: "smooth", block: "center" });
+                        }, 50);
+                      }}
+                      className="rounded border border-rose-300 bg-white px-2.5 py-1 text-[11px] font-medium text-rose-800 hover:bg-rose-100"
+                    >
+                      Inspect Tampered Event
+                    </button>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap gap-x-5 gap-y-1 text-[11px] text-rose-800">
+                  {verification.firstInvalid?.userId && (
+                    <span>
+                      User: <strong>{verification.firstInvalid.userId}</strong>
+                    </span>
+                  )}
+                  {verification.firstInvalid?.tool && (
+                    <span>
+                      Tool:{" "}
+                      <code className="rounded bg-rose-100 px-1 py-0.5">
+                        {verification.firstInvalid.tool}
+                      </code>
+                    </span>
+                  )}
+                  {verification.firstInvalid?.decision && (
+                    <span>
+                      Decision: <strong>{verification.firstInvalid.decision}</strong>
+                    </span>
+                  )}
+                  {verification.firstInvalid?.reasonCode && (
+                    <span>
+                      Reason: <code>{verification.firstInvalid.reasonCode}</code>
+                    </span>
+                  )}
+                  {verification.firstInvalid?.ts && (
+                    <span>
+                      Time:{" "}
+                      <strong>
+                        {new Date(verification.firstInvalid.ts).toLocaleString()}
+                      </strong>
+                    </span>
+                  )}
+                  {verification.firstInvalid?.id && (
+                    <span>
+                      ID: <code>{verification.firstInvalid.id}</code>
+                    </span>
+                  )}
+                </div>
+
+                {(verification.firstInvalid?.expectedHash ||
+                  verification.firstInvalid?.actualHash) && (
+                    <div className="grid gap-1 font-mono text-[11px] text-rose-800 sm:grid-cols-2">
+                      <div className="truncate">
+                        Expected: {verification.firstInvalid.expectedHash}
+                      </div>
+                      <div className="truncate">
+                        Stored: {verification.firstInvalid.actualHash}
+                      </div>
+                    </div>
+                  )}
+              </div>
             )}
           </div>
         )}
@@ -485,15 +570,22 @@ export default function App() {
                   ) : (
                     events.map((ev) => {
                       const isExpanded = expandedEventId === ev.id;
+                      const isTampered =
+                        verification && !verification.valid && verification.firstInvalid?.id === ev.id;
                       return (
                         <Fragment key={ev.id}>
                           <tr
+                            id={`event-row-${ev.id}`}
                             onClick={() =>
                               setExpandedEventId((prev) =>
                                 prev === ev.id ? null : ev.id
                               )
                             }
-                            className={`cursor-pointer transition-colors ${isExpanded ? "bg-zinc-50" : "hover:bg-zinc-50/70"
+                            className={`cursor-pointer transition-colors ${isTampered
+                                ? "bg-rose-50 hover:bg-rose-100/70"
+                                : isExpanded
+                                  ? "bg-zinc-50"
+                                  : "hover:bg-zinc-50/70"
                               }`}
                           >
                             <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs tabular-nums text-zinc-500">
@@ -505,6 +597,11 @@ export default function App() {
                                 )}
                               </span>
                               {new Date(ev.ts).toLocaleTimeString()}
+                              {isTampered && (
+                                <span className="ml-2 rounded border border-rose-300 bg-rose-100 px-1.5 py-0.5 font-sans text-[10px] font-semibold text-rose-800">
+                                  TAMPERED
+                                </span>
+                              )}
                             </td>
                             <td className="px-4 py-2.5 text-xs">
                               <span className="font-medium text-zinc-900">

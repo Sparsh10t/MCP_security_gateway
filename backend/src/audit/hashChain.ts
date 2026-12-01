@@ -86,6 +86,11 @@ export function verifyAuditChain(
         firstInvalid: {
           index: i,
           id: event.id,
+          ts: event.ts,
+          userId: event.userId,
+          tool: event.tool,
+          decision: event.decision,
+          reasonCode: event.reasonCode,
           reason: "prev_hash mismatch (broken chain link or deleted/reordered row)",
           expectedHash: expectedPrevHash,
           actualHash: event.prevHash,
@@ -103,6 +108,11 @@ export function verifyAuditChain(
         firstInvalid: {
           index: i,
           id: event.id,
+          ts: event.ts,
+          userId: event.userId,
+          tool: event.tool,
+          decision: event.decision,
+          reasonCode: event.reasonCode,
           reason: "hash mismatch (event payload was tampered with)",
           expectedHash,
           actualHash: event.hash,
