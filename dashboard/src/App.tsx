@@ -284,7 +284,10 @@ export default function App() {
       ]);
 
       if (auditRes.status === 401) {
-        setErrorMsg("JWT rejected (401). Generate a valid token with `npm run auth:token`.");
+        const errBody = (await auditRes.json().catch(() => ({}))) as { message?: string };
+        setErrorMsg(
+          `JWT rejected (401): ${errBody.message ?? "Generate a valid token with npm run auth:token"}.`
+        );
         return;
       }
 
@@ -859,10 +862,10 @@ export default function App() {
                               {ev.trustScore ? (
                                 <span
                                   className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${ev.trustScore.total >= 80
-                                      ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                                      : ev.trustScore.total >= 50
-                                        ? "border-amber-200 bg-amber-50 text-amber-800"
-                                        : "border-rose-200 bg-rose-50 text-rose-700"
+                                    ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                    : ev.trustScore.total >= 50
+                                      ? "border-amber-200 bg-amber-50 text-amber-800"
+                                      : "border-rose-200 bg-rose-50 text-rose-700"
                                     }`}
                                 >
                                   {ev.trustScore.total}/100
@@ -920,10 +923,10 @@ export default function App() {
                                             <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-zinc-200">
                                               <div
                                                 className={`h-full ${b.score >= 16
-                                                    ? "bg-emerald-500"
-                                                    : b.score >= 10
-                                                      ? "bg-amber-500"
-                                                      : "bg-rose-500"
+                                                  ? "bg-emerald-500"
+                                                  : b.score >= 10
+                                                    ? "bg-amber-500"
+                                                    : "bg-rose-500"
                                                   }`}
                                                 style={{ width: `${(b.score / b.maxScore) * 100}%` }}
                                               />
@@ -1157,10 +1160,10 @@ export default function App() {
                   <div
                     key={pt.namespacedName}
                     className={`rounded-md border bg-white p-4 text-xs ${pt.status === "changed"
-                        ? "border-rose-300"
-                        : pt.status === "pending"
-                          ? "border-amber-300"
-                          : "border-zinc-200"
+                      ? "border-rose-300"
+                      : pt.status === "pending"
+                        ? "border-amber-300"
+                        : "border-zinc-200"
                       }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 pb-2.5">
@@ -1170,12 +1173,12 @@ export default function App() {
                         </span>
                         <span
                           className={`rounded border px-2 py-0.5 text-[11px] font-medium ${pt.status === "trusted"
-                              ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                              : pt.status === "changed"
-                                ? "border-rose-200 bg-rose-50 text-rose-700"
-                                : pt.status === "pending"
-                                  ? "border-amber-200 bg-amber-50 text-amber-800"
-                                  : "border-zinc-300 bg-zinc-100 text-zinc-700"
+                            ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                            : pt.status === "changed"
+                              ? "border-rose-200 bg-rose-50 text-rose-700"
+                              : pt.status === "pending"
+                                ? "border-amber-200 bg-amber-50 text-amber-800"
+                                : "border-zinc-300 bg-zinc-100 text-zinc-700"
                             }`}
                         >
                           {pt.status}
@@ -1291,12 +1294,12 @@ export default function App() {
                             <div className="h-2 w-24 overflow-hidden rounded-full bg-zinc-200">
                               <div
                                 className={`h-full ${s.riskScore >= 85
-                                    ? "bg-rose-600"
-                                    : s.riskScore >= 60
-                                      ? "bg-amber-500"
-                                      : s.riskScore >= 30
-                                        ? "bg-yellow-500"
-                                        : "bg-emerald-500"
+                                  ? "bg-rose-600"
+                                  : s.riskScore >= 60
+                                    ? "bg-amber-500"
+                                    : s.riskScore >= 30
+                                      ? "bg-yellow-500"
+                                      : "bg-emerald-500"
                                   }`}
                                 style={{ width: `${Math.min(100, s.riskScore)}%` }}
                               />
@@ -1309,12 +1312,12 @@ export default function App() {
                         <td className="px-4 py-2.5">
                           <span
                             className={`rounded border px-2 py-0.5 text-[11px] font-medium ${s.action === "block"
-                                ? "border-rose-200 bg-rose-50 text-rose-700"
-                                : s.action === "require_approval"
-                                  ? "border-violet-200 bg-violet-50 text-violet-700"
-                                  : s.action === "warn"
-                                    ? "border-amber-200 bg-amber-50 text-amber-800"
-                                    : "border-emerald-200 bg-emerald-50 text-emerald-700"
+                              ? "border-rose-200 bg-rose-50 text-rose-700"
+                              : s.action === "require_approval"
+                                ? "border-violet-200 bg-violet-50 text-violet-700"
+                                : s.action === "warn"
+                                  ? "border-amber-200 bg-amber-50 text-amber-800"
+                                  : "border-emerald-200 bg-emerald-50 text-emerald-700"
                               }`}
                           >
                             {s.action}
@@ -1375,10 +1378,10 @@ export default function App() {
                         </span>
                         <span
                           className={`rounded border px-2 py-0.5 text-[11px] font-medium ${a.status === "pending"
-                              ? "border-amber-200 bg-amber-50 text-amber-800"
-                              : a.status === "approved" || a.status === "executed"
-                                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                                : "border-rose-200 bg-rose-50 text-rose-700"
+                            ? "border-amber-200 bg-amber-50 text-amber-800"
+                            : a.status === "approved" || a.status === "executed"
+                              ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                              : "border-rose-200 bg-rose-50 text-rose-700"
                             }`}
                         >
                           {a.status}
@@ -1505,8 +1508,8 @@ export default function App() {
                           <td className="px-4 py-2">
                             <span
                               className={`rounded border px-2 py-0.5 text-[11px] font-medium ${r.passed
-                                  ? "border-emerald-200 bg-emerald-50 text-emerald-700"
-                                  : "border-rose-200 bg-rose-50 text-rose-700"
+                                ? "border-emerald-200 bg-emerald-50 text-emerald-700"
+                                : "border-rose-200 bg-rose-50 text-rose-700"
                                 }`}
                             >
                               {r.passed ? "PASS" : "FAIL"}
