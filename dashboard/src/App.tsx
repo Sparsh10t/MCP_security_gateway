@@ -214,10 +214,8 @@ async function readJsonSafe<T>(res: Response): Promise<T> {
 }
 
 export default function App() {
-  const [token, setToken] = useState<string>(
-    () => localStorage.getItem("mcp_gateway_jwt") ?? ""
-  );
-  const [tokenInput, setTokenInput] = useState(token);
+  const [token, setToken] = useState<string>("");
+  const [tokenInput, setTokenInput] = useState("");
   const [tab, setTab] = useState<TabKey>("audit");
   const [autoRefresh, setAutoRefresh] = useState(true);
 
@@ -320,9 +318,14 @@ export default function App() {
   }, [token, authHeaders, decisionFilter, toolFilter, userFilter]);
 
   useEffect(() => {
+    localStorage.removeItem("mcp_gateway_jwt");
+    localStorage.removeItem("mcp_gateway_api_url");
     void fetchPublic();
+  }, [fetchPublic]);
+
+  useEffect(() => {
     void fetchProtected();
-  }, [fetchPublic, fetchProtected]);
+  }, [fetchProtected]);
 
   useEffect(() => {
     if (!autoRefresh || !token) return;
@@ -334,9 +337,7 @@ export default function App() {
   }, [autoRefresh, token, fetchPublic, fetchProtected]);
 
   const handleSaveToken = () => {
-    localStorage.removeItem("mcp_gateway_api_url");
     const trimmed = tokenInput.trim();
-    localStorage.setItem("mcp_gateway_jwt", trimmed);
     setToken(trimmed);
   };
 
