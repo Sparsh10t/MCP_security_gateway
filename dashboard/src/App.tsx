@@ -189,15 +189,31 @@ const DECISION_STYLE: Record<string, string> = {
   upstream_error: "bg-zinc-100 text-zinc-700 border-zinc-300",
 };
 
+const IS_LOCAL_DEV =
+  typeof window !== "undefined" &&
+  (window.location.hostname === "localhost" || window.location.hostname === "127.0.0.1");
+
 const ENV_API_BASE = (
-  (import.meta as { env?: { VITE_API_URL?: string } }).env?.VITE_API_URL ?? ""
+  (import.meta as { env?: { VITE_API_URL?: string } }).env?.VITE_API_URL ??
+  (IS_LOCAL_DEV ? "" : "https://mcp-security-gateway-ko4s.onrender.com")
 ).replace(/\/$/, "");
 
+function apiUrl(path: string): string {
+  return ENV_API_BASE ? `${ENV_API_BASE}${path}` : path;
+}
+
+async function readJsonSafe<T>(res: Response): Promise<T> {
+  const contentType = res.headers.get("content-type") ?? "";
+  if (!contentType.includes("application/json")) {
+    const text = await res.text();
+    throw new Error(
+      `Gateway returned non-JSON (${res.status}). Check that the backend is awake: ${text.slice(0, 80)}`
+    );
+  }
+  return (await res.json()) as T;
+}
+
 export default function App() {
-  const [gatewayUrl, setGatewayUrl] = useState<string>(
-    () => localStorage.getItem("mcp_gateway_api_url") ?? ENV_API_BASE
-  );
-  const [gatewayUrlInput, setGatewayUrlInput] = useState(gatewayUrl);
   const [token, setToken] = useState<string>(
     () => localStorage.getItem("mcp_gateway_jwt") ?? ""
   );
@@ -232,29 +248,21 @@ export default function App() {
     return headers;
   }, [token]);
 
-  const apiUrl = useCallback(
-    (path: string) => {
-      const base = gatewayUrl.trim().replace(/\/$/, "");
-      return base ? `${base}${path}` : path;
-    },
-    [gatewayUrl]
-  );
-
   const fetchPublic = useCallback(async () => {
     try {
       const [hRes, uRes] = await Promise.all([
         fetch(apiUrl("/health")),
         fetch(apiUrl("/api/upstreams")),
       ]);
-      if (hRes.ok) setHealth((await hRes.json()) as HealthResponse);
+      if (hRes.ok) setHealth(await readJsonSafe<HealthResponse>(hRes));
       if (uRes.ok) {
-        const uData = (await uRes.json()) as { upstreams: UpstreamInfo[] };
+        const uData = await readJsonSafe<{ upstreams: UpstreamInfo[] }>(uRes);
         setUpstreams(uData.upstreams);
       }
     } catch {
       // Gateway might still be starting
     }
-  }, [apiUrl]);
+  }, []);
 
   const fetchProtected = useCallback(async () => {
     if (!token) return;
@@ -281,32 +289,32 @@ export default function App() {
       }
 
       if (auditRes.ok) {
-        const data = (await auditRes.json()) as { events: AuditEvent[] };
+        const data = await readJsonSafe<{ events: AuditEvent[] }>(auditRes);
         setEvents(data.events);
       }
-      if (statsRes.ok) setStats((await statsRes.json()) as AuditStats);
-      if (policyRes.ok) setPolicy((await policyRes.json()) as PolicySummary);
+      if (statsRes.ok) setStats(await readJsonSafe<AuditStats>(statsRes));
+      if (policyRes.ok) setPolicy(await readJsonSafe<PolicySummary>(policyRes));
       if (pinRes.ok) {
-        const pData = (await pinRes.json()) as { mode: string; tools: PinnedToolInfo[] };
+        const pData = await readJsonSafe<{ mode: string; tools: PinnedToolInfo[] }>(pinRes);
         setPinMode(pData.mode);
         setPinnedTools(pData.tools);
       }
       if (sessRes.ok) {
-        const sData = (await sessRes.json()) as { sessions: SessionRiskInfo[] };
+        const sData = await readJsonSafe<{ sessions: SessionRiskInfo[] }>(sessRes);
         setSessions(sData.sessions);
       }
       if (apprRes.ok) {
-        const aData = (await apprRes.json()) as { approvals: ApprovalInfo[] };
+        const aData = await readJsonSafe<{ approvals: ApprovalInfo[] }>(apprRes);
         setApprovals(aData.approvals);
       }
       if (scoreRes.ok) {
-        const scData = (await scoreRes.json()) as { runs: SecurityScoreRunInfo[] };
+        const scData = await readJsonSafe<{ runs: SecurityScoreRunInfo[] }>(scoreRes);
         setScoreRuns(scData.runs);
       }
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : "Failed to reach gateway");
     }
-  }, [token, authHeaders, decisionFilter, toolFilter, userFilter, apiUrl]);
+  }, [token, authHeaders, decisionFilter, toolFilter, userFilter]);
 
   useEffect(() => {
     void fetchPublic();
@@ -323,10 +331,7 @@ export default function App() {
   }, [autoRefresh, token, fetchPublic, fetchProtected]);
 
   const handleSaveToken = () => {
-    const trimmedUrl = gatewayUrlInput.trim().replace(/\/$/, "");
-    localStorage.setItem("mcp_gateway_api_url", trimmedUrl);
-    setGatewayUrl(trimmedUrl);
-
+    localStorage.removeItem("mcp_gateway_api_url");
     const trimmed = tokenInput.trim();
     localStorage.setItem("mcp_gateway_jwt", trimmed);
     setToken(trimmed);
@@ -514,13 +519,6 @@ export default function App() {
         {/* Connection / Auth Strip */}
         <section className="rounded-md border border-zinc-200 bg-white px-4 py-3">
           <div className="flex flex-wrap items-center gap-2.5">
-            <input
-              type="url"
-              value={gatewayUrlInput}
-              onChange={(e) => setGatewayUrlInput(e.target.value)}
-              placeholder="Gateway URL (blank = local proxy, or e.g. http://localhost:5000)"
-              className="w-60 rounded border border-zinc-300 bg-zinc-50 px-2.5 py-1.5 font-mono text-xs text-zinc-900 placeholder:font-sans placeholder:text-zinc-400 focus:border-zinc-900 focus:bg-white focus:outline-none"
-            />
             <div className="flex items-center gap-1.5 text-xs font-medium text-zinc-600">
               <KeyRound className="h-3.5 w-3.5 text-zinc-400" />
               <span>Bearer Token</span>
@@ -792,10 +790,10 @@ export default function App() {
                               )
                             }
                             className={`cursor-pointer transition-colors ${isTampered
-                                ? "bg-rose-50 hover:bg-rose-100/70"
-                                : isExpanded
-                                  ? "bg-zinc-50"
-                                  : "hover:bg-zinc-50/70"
+                              ? "bg-rose-50 hover:bg-rose-100/70"
+                              : isExpanded
+                                ? "bg-zinc-50"
+                                : "hover:bg-zinc-50/70"
                               }`}
                           >
                             <td className="whitespace-nowrap px-4 py-2.5 font-mono text-xs tabular-nums text-zinc-500">
@@ -851,22 +849,21 @@ export default function App() {
                                 {ev.findings.some(
                                   (f) => f.analyzer === "gemini" && f.injectionDetected === true
                                 ) && (
-                                  <span className="rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-medium text-blue-700">
-                                    AI Analysis
-                                  </span>
-                                )}
+                                    <span className="rounded border border-blue-200 bg-blue-50 px-1.5 py-0.5 text-[10px] font-medium text-blue-700">
+                                      AI Analysis
+                                    </span>
+                                  )}
                               </div>
                             </td>
                             <td className="px-4 py-2.5 font-mono text-xs tabular-nums">
                               {ev.trustScore ? (
                                 <span
-                                  className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${
-                                    ev.trustScore.total >= 80
+                                  className={`rounded border px-1.5 py-0.5 text-[11px] font-semibold ${ev.trustScore.total >= 80
                                       ? "border-emerald-200 bg-emerald-50 text-emerald-700"
                                       : ev.trustScore.total >= 50
                                         ? "border-amber-200 bg-amber-50 text-amber-800"
                                         : "border-rose-200 bg-rose-50 text-rose-700"
-                                  }`}
+                                    }`}
                                 >
                                   {ev.trustScore.total}/100
                                 </span>
@@ -922,13 +919,12 @@ export default function App() {
                                             </div>
                                             <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-zinc-200">
                                               <div
-                                                className={`h-full ${
-                                                  b.score >= 16
+                                                className={`h-full ${b.score >= 16
                                                     ? "bg-emerald-500"
                                                     : b.score >= 10
                                                       ? "bg-amber-500"
                                                       : "bg-rose-500"
-                                                }`}
+                                                  }`}
                                                 style={{ width: `${(b.score / b.maxScore) * 100}%` }}
                                               />
                                             </div>
@@ -1160,13 +1156,12 @@ export default function App() {
                 {pinnedTools.map((pt) => (
                   <div
                     key={pt.namespacedName}
-                    className={`rounded-md border bg-white p-4 text-xs ${
-                      pt.status === "changed"
+                    className={`rounded-md border bg-white p-4 text-xs ${pt.status === "changed"
                         ? "border-rose-300"
                         : pt.status === "pending"
                           ? "border-amber-300"
                           : "border-zinc-200"
-                    }`}
+                      }`}
                   >
                     <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-100 pb-2.5">
                       <div className="flex items-center gap-2.5">
@@ -1174,15 +1169,14 @@ export default function App() {
                           {pt.namespacedName}
                         </span>
                         <span
-                          className={`rounded border px-2 py-0.5 text-[11px] font-medium ${
-                            pt.status === "trusted"
+                          className={`rounded border px-2 py-0.5 text-[11px] font-medium ${pt.status === "trusted"
                               ? "border-emerald-200 bg-emerald-50 text-emerald-700"
                               : pt.status === "changed"
                                 ? "border-rose-200 bg-rose-50 text-rose-700"
                                 : pt.status === "pending"
                                   ? "border-amber-200 bg-amber-50 text-amber-800"
                                   : "border-zinc-300 bg-zinc-100 text-zinc-700"
-                          }`}
+                            }`}
                         >
                           {pt.status}
                         </span>
@@ -1296,15 +1290,14 @@ export default function App() {
                           <div className="flex items-center gap-2">
                             <div className="h-2 w-24 overflow-hidden rounded-full bg-zinc-200">
                               <div
-                                className={`h-full ${
-                                  s.riskScore >= 85
+                                className={`h-full ${s.riskScore >= 85
                                     ? "bg-rose-600"
                                     : s.riskScore >= 60
                                       ? "bg-amber-500"
                                       : s.riskScore >= 30
                                         ? "bg-yellow-500"
                                         : "bg-emerald-500"
-                                }`}
+                                  }`}
                                 style={{ width: `${Math.min(100, s.riskScore)}%` }}
                               />
                             </div>
@@ -1315,15 +1308,14 @@ export default function App() {
                         </td>
                         <td className="px-4 py-2.5">
                           <span
-                            className={`rounded border px-2 py-0.5 text-[11px] font-medium ${
-                              s.action === "block"
+                            className={`rounded border px-2 py-0.5 text-[11px] font-medium ${s.action === "block"
                                 ? "border-rose-200 bg-rose-50 text-rose-700"
                                 : s.action === "require_approval"
                                   ? "border-violet-200 bg-violet-50 text-violet-700"
                                   : s.action === "warn"
                                     ? "border-amber-200 bg-amber-50 text-amber-800"
                                     : "border-emerald-200 bg-emerald-50 text-emerald-700"
-                            }`}
+                              }`}
                           >
                             {s.action}
                           </span>
@@ -1382,13 +1374,12 @@ export default function App() {
                           {a.tool}
                         </span>
                         <span
-                          className={`rounded border px-2 py-0.5 text-[11px] font-medium ${
-                            a.status === "pending"
+                          className={`rounded border px-2 py-0.5 text-[11px] font-medium ${a.status === "pending"
                               ? "border-amber-200 bg-amber-50 text-amber-800"
                               : a.status === "approved" || a.status === "executed"
                                 ? "border-emerald-200 bg-emerald-50 text-emerald-700"
                                 : "border-rose-200 bg-rose-50 text-rose-700"
-                          }`}
+                            }`}
                         >
                           {a.status}
                         </span>
@@ -1513,11 +1504,10 @@ export default function App() {
                           <td className="px-4 py-2">{r.severity}</td>
                           <td className="px-4 py-2">
                             <span
-                              className={`rounded border px-2 py-0.5 text-[11px] font-medium ${
-                                r.passed
+                              className={`rounded border px-2 py-0.5 text-[11px] font-medium ${r.passed
                                   ? "border-emerald-200 bg-emerald-50 text-emerald-700"
                                   : "border-rose-200 bg-rose-50 text-rose-700"
-                              }`}
+                                }`}
                             >
                               {r.passed ? "PASS" : "FAIL"}
                             </span>
