@@ -1,7 +1,3 @@
-# Personal study / guide file (excluded from git)
-PROJECT_GUIDE.md
-PROJECT_GUIDE.txt
-
 # Dependencies & builds
 node_modules/
 dist/
@@ -9,5 +5,7 @@ dist/
 # Environment & local runtime data
 .env
 backend/.env
+dashboard/.env
 backend/data/
+attack-results.json
 *.log
