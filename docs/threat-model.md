@@ -1,6 +1,6 @@
 # Threat Model (STRIDE) — MCP Security Gateway
 
-This document captures the STRIDE threat model for **MCP Sentinel** (Enterprise RBAC MCP Gateway & Audit Server).
+This document captures the STRIDE threat model for **MCP Bulwark** (Enterprise RBAC MCP Gateway & Audit Server).
 
 ## Scope & Trust Boundaries
 - **Untrusted / Semi-trusted**: AI clients (Claude Desktop, IDE agents, custom agents) and external/internal tool outputs (e.g., Jira ticket descriptions).

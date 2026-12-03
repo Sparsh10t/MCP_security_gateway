@@ -1,4 +1,4 @@
-# MCP Sentinel — Zero-Trust MCP Security Gateway
+# MCP Bulwark — Zero-Trust MCP Security Gateway
 
 A production-ready reverse-proxy security gateway for Model Context Protocol (MCP) tool traffic built with **TypeScript, Express 5, `@modelcontextprotocol/server`, PostgreSQL, Google Gemini, and React + Tailwind CSS**.
 

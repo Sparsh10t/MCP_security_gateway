@@ -444,11 +444,11 @@ export default function App() {
           <div className="flex items-center gap-8">
             <div className="flex items-center gap-2.5 py-3">
               <div className="flex h-7 w-7 items-center justify-center rounded bg-zinc-900 text-xs font-bold text-white">
-                MS
+                MB
               </div>
               <div className="leading-tight">
                 <span className="text-sm font-semibold tracking-tight text-zinc-900">
-                  MCP Sentinel
+                  MCP Bulwark
                 </span>
                 <span className="ml-2 hidden text-xs text-zinc-400 sm:inline">
                   Security Gateway

@@ -16,7 +16,7 @@ async function main() {
   if (asJson) {
     console.log(JSON.stringify(run, null, 2));
   } else {
-    console.log(`\n=== MCP Sentinel Security Score: ${run.score}/100 (${run.passedTests}/${run.totalTests} passed) ===\n`);
+    console.log(`\n=== MCP Bulwark Security Score: ${run.score}/100 (${run.passedTests}/${run.totalTests} passed) ===\n`);
     console.table(
       run.results.map((r) => ({
         ID: r.id,

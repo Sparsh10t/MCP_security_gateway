@@ -97,7 +97,7 @@ describe("Multi-Layer Security Pipeline & Conditional Gemini", () => {
 
     const gh = await runResponseSecurityPipeline({
       toolName: "github.get_repo",
-      result: { content: [{ type: "text", text: "Repo mcp-sentinel/gateway has 42 stars on main branch." }] },
+      result: { content: [{ type: "text", text: "Repo mcp-bulwark/gateway has 42 stars on main branch." }] },
       cache,
       geminiOptions: { apiKey: "k", generateFn: async () => { calls++; return "{}"; } },
     });

@@ -1,5 +1,5 @@
 # ==============================================================================
-# MCP Sentinel — Upstream MCP Servers Configuration
+# MCP Bulwark — Upstream MCP Servers Configuration
 # ==============================================================================
 # To add ANY real-life MCP server in the future, just append a new entry below
 # and restart the gateway — no TypeScript code changes needed!

@@ -10,14 +10,14 @@ import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import * as z from "zod/v4";
 
 const REPOS: Record<string, { fullName: string; stars: number; defaultBranch: string; visibility: string }> = {
-  "mcp-sentinel/gateway": {
-    fullName: "mcp-sentinel/gateway",
+  "mcp-bulwark/gateway": {
+    fullName: "mcp-bulwark/gateway",
     stars: 42,
     defaultBranch: "main",
     visibility: "private",
   },
-  "mcp-sentinel/payments-core": {
-    fullName: "mcp-sentinel/payments-core",
+  "mcp-bulwark/payments-core": {
+    fullName: "mcp-bulwark/payments-core",
     stars: 18,
     defaultBranch: "main",
     visibility: "private",

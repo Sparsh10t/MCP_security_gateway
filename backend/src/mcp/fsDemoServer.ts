@@ -9,7 +9,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/server/stdio";
 import * as z from "zod/v4";
 
 const VIRTUAL_FILES: Record<string, string> = {
-  "/workspace/docs/readme.md": "# MCP Sentinel Docs\nWelcome to the internal engineering handbook.",
+  "/workspace/docs/readme.md": "# MCP Bulwark Docs\nWelcome to the internal engineering handbook.",
   "/workspace/docs/api.md": "# Gateway API\nEndpoints: /health, /api/audit, /api/policy, /api/approvals.",
   "/tmp/public/status.txt": "All systems operational.",
 };

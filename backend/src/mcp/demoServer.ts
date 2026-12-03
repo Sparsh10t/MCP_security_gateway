@@ -22,7 +22,7 @@ server.registerTool(
             content: [
                 {
                     type: "text",
-                    text: `Hello ${name}! Welcome to MCP Sentinel.`
+                    text: `Hello ${name}! Welcome to MCP Bulwark.`
                 }
             ]
         };

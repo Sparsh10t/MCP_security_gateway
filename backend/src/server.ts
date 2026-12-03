@@ -147,7 +147,7 @@ async function bootstrap() {
 
   app.get("/", (_req, res) => {
     res.json({
-      message: "Welcome to MCP Sentinel!",
+      message: "Welcome to MCP Bulwark!",
       status: "Gateway is running",
       mcpEndpoint: "/mcp",
       authRequired: true,
